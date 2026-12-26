@@ -15,6 +15,15 @@ extension Shaders {
     constant bool pacific = theater == 1;
     constant bool korea = theater == 2;
     constant bool vietnam = theater == 3;
+    // The sea may be of another kind than the land: 0 a cold green one, 1 a warm one with reefs, 2 grey over mud flats,
+    // 3 brown off a delta.
+    constant int sea [[function_constant(3)]];
+    constant bool clearSea = sea == 1;
+    constant bool greySea = sea == 2;
+    constant bool brownSea = sea == 3;
+    constant bool coldSea = sea == 0;
+    // Snow lies on the fields.
+    constant bool snowy [[function_constant(4)]];
 
     struct GroundPatch {
         float2 origin;      // north-west corner of the tile, relative to the camera
@@ -384,7 +393,8 @@ extension Shaders {
     static float3 woodland(Place at, Detail n) {
         float crown = n.medium.g;
         float3 low, high;
-        if (europe) { low = float3(0.018, 0.034, 0.011); high = float3(0.062, 0.100, 0.030); }
+        if (snowy) { low = float3(0.024, 0.028, 0.020); high = float3(0.092, 0.084, 0.070); }
+        else if (europe) { low = float3(0.018, 0.034, 0.011); high = float3(0.062, 0.100, 0.030); }
         else if (korea) { low = float3(0.014, 0.026, 0.014); high = float3(0.044, 0.066, 0.032); }
         else if (pacific) { low = float3(0.014, 0.034, 0.009); high = float3(0.058, 0.108, 0.024); }
         else { low = float3(0.013, 0.032, 0.010); high = float3(0.052, 0.098, 0.024); }
@@ -398,7 +408,10 @@ extension Shaders {
     static float3 settlement(Place at, Detail n, thread float &shade) {
         float2 pixel = max(abs(turned(at.dx, lotAxis)) + abs(turned(at.dy, lotAxis)), 0.05);
         float coarse = smoothstep(9.0, 24.0, max(pixel.x, pixel.y));
-        float3 garden = openGround(at, n) * 0.85;
+        // Toward the middle of a city yards and paving take the place of gardens.
+        float dense = smoothstep(0.80, 1.0, at.town);
+        float3 yard = europe ? float3(0.135, 0.122, 0.106) : korea ? float3(0.128, 0.114, 0.096) : float3(0.150, 0.124, 0.094);
+        float3 garden = mix(openGround(at, n) * 0.85, yard * (0.8 + 0.4 * n.medium.a), 0.75 * dense);
         float3 street = europe ? float3(0.165, 0.158, 0.145) : vietnam ? float3(0.190, 0.148, 0.104) : float3(0.200, 0.170, 0.125);
         float3 roofA = europe ? float3(0.300, 0.112, 0.062) : korea ? float3(0.225, 0.180, 0.110) : pacific ? float3(0.200, 0.170, 0.105) : float3(0.225, 0.118, 0.076);
         float3 roofB = europe ? float3(0.150, 0.130, 0.122) : korea ? float3(0.085, 0.085, 0.088) : pacific ? float3(0.150, 0.125, 0.080) : float3(0.195, 0.165, 0.110);
@@ -410,14 +423,14 @@ extension Shaders {
         color = mix(color, roof, lot.house);
         shade = lot.shade * 0.45 * (1.0 - coarse);
         // From higher up the houses melt into blocks, some green, some packed with roofs.
-        float3 blur = mix(garden, mix(roofA, roofB, lot.block.y), lot.block.x < 0.13 ? 0.0 : 0.22 + 0.40 * lot.block.x) * (0.75 + 0.5 * n.medium.a);
+        float3 blur = mix(garden, mix(roofA, roofB, lot.block.y), (lot.block.x < 0.13 ? 0.0 : 0.22 + 0.40 * lot.block.x) + 0.24 * dense) * (0.75 + 0.5 * n.medium.a);
         return mix(color, mix(blur, street, lot.street * 0.55), coarse);
     }
 
     static float3 rockFace(Place at, Detail n) {
         float layers = 0.5 + 0.5 * sin(at.y * 0.20 + n.medium.r * 9.0);
         float3 dark, light;
-        if (europe) { dark = float3(0.42, 0.41, 0.36); light = float3(0.66, 0.65, 0.58); }          // chalk
+        if (europe) { dark = float3(0.105, 0.096, 0.080); light = float3(0.260, 0.240, 0.200); }     // slate and sandstone
         else if (pacific) { dark = float3(0.058, 0.044, 0.034); light = float3(0.145, 0.105, 0.075); } // lava
         else if (korea) { dark = float3(0.092, 0.080, 0.066); light = float3(0.190, 0.165, 0.135); }  // granite
         else { dark = float3(0.078, 0.082, 0.070); light = float3(0.250, 0.240, 0.205); }             // limestone
@@ -425,10 +438,10 @@ extension Shaders {
     }
 
     static float3 shoreGround(Place at, Detail n) {
-        float3 sand = europe ? float3(0.360, 0.300, 0.190) : pacific ? float3(0.640, 0.570, 0.420)
-                    : korea ? float3(0.160, 0.138, 0.105) : float3(0.330, 0.255, 0.170);
-        float dark = korea ? 0.55 : 0.62;
-        float moist = 1.0 - smoothstep(0.0, korea ? 1.0 : 0.6, at.dry + (n.medium.r - 0.5) * 0.4);
+        float3 sand = coldSea ? float3(0.360, 0.300, 0.190) : clearSea ? float3(0.640, 0.570, 0.420)
+                    : greySea ? float3(0.160, 0.138, 0.105) : float3(0.330, 0.255, 0.170);
+        float dark = greySea ? 0.55 : 0.62;
+        float moist = 1.0 - smoothstep(0.0, greySea ? 1.0 : 0.6, at.dry + (n.medium.r - 0.5) * 0.4);
         return sand * mix(1.0, dark, moist) * (0.86 + 0.28 * n.small.r);
     }
 
@@ -517,7 +530,7 @@ extension Shaders {
         float gust = 0.55 + 0.9 * n.large.r;
         rough *= gust;
         // The reef breaks the swell: the lagoon inside it lies calmer.
-        if (pacific) { rough *= mix(0.55, 1.0, smoothstep(2.0, 14.0, depth)); }
+        if (clearSea) { rough *= mix(0.55, 1.0, smoothstep(2.0, 14.0, depth)); }
         // From high up the repeats of the two longer layers would show as a weave, so they fade before that.
         float farLong = mix(0.25, 1.0, exp(-at.pixel / 9.0)), farMid = exp(-at.pixel / 3.5);
         float2 slope = farLong * 0.20 * float2(long_.x * a.x - long_.y * a.y, long_.x * a.y + long_.y * a.x)
@@ -529,20 +542,20 @@ extension Shaders {
         float variance = mix(0.015, 0.006, saturate(resolved)) * rough * rough + 0.0015;
         float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
 
-        float3 deep = europe ? float3(0.011, 0.036, 0.046) : pacific ? float3(0.003, 0.034, 0.082)
-                    : korea ? float3(0.030, 0.050, 0.048) : float3(0.014, 0.050, 0.058);
-        float3 river = europe ? float3(0.030, 0.044, 0.034) : korea ? float3(0.022, 0.050, 0.060)
-                     : vietnam ? float3(0.215, 0.122, 0.042) : deep;
+        float3 deep = coldSea ? float3(0.011, 0.036, 0.046) : clearSea ? float3(0.003, 0.034, 0.082)
+                    : greySea ? float3(0.030, 0.050, 0.048) : float3(0.014, 0.050, 0.058);
+        float3 river = coldSea ? float3(0.030, 0.044, 0.034) : greySea ? float3(0.022, 0.050, 0.060)
+                     : brownSea ? float3(0.215, 0.122, 0.042) : deep;
         float3 body = mix(deep, river, fresh);
         // Silt from the river tints the sea off the delta, and mud the shallow flats.
-        if (vietnam) { body = mix(body, float3(0.120, 0.085, 0.052), (1.0 - fresh) * 0.75 * exp(-depth / 7.0)); }
-        if (korea) { body = mix(body, float3(0.085, 0.080, 0.058), (1.0 - fresh) * 0.8 * exp(-depth / 5.0)); }
+        if (brownSea) { body = mix(body, float3(0.120, 0.085, 0.052), (1.0 - fresh) * 0.75 * exp(-depth / 7.0)); }
+        if (greySea) { body = mix(body, float3(0.085, 0.080, 0.058), (1.0 - fresh) * 0.8 * exp(-depth / 5.0)); }
         body *= 0.82 + 0.36 * n.large.a;
         // Much of what lights the water from within comes in as sunlight too.
         float light = 0.75 * (1.0 - 0.35 * hidden) + 0.55 * scene.sun.y * (1.0 - hidden), foam = 1.0 - 0.65 * hidden;
-        float3 absorb = pacific ? float3(0.42, 0.066, 0.052) : vietnam ? float3(1.6, 1.8, 2.2) : korea ? float3(1.6, 1.5, 1.9) : float3(0.75, 0.42, 0.50);
-        float3 bed = pacific ? float3(0.52, 0.50, 0.38) * (0.70 + 0.5 * n.medium.a) : float3(0.24, 0.20, 0.13);
-        if (pacific) {
+        float3 absorb = clearSea ? float3(0.42, 0.066, 0.052) : brownSea ? float3(1.6, 1.8, 2.2) : greySea ? float3(1.6, 1.5, 1.9) : float3(0.75, 0.42, 0.50);
+        float3 bed = clearSea ? float3(0.52, 0.50, 0.38) * (0.70 + 0.5 * n.medium.a) : float3(0.24, 0.20, 0.13);
+        if (clearSea) {
             // Coral heads darken the bottom in patches.
             bed = mix(bed, float3(0.13, 0.14, 0.085), smoothstep(0.50, 0.72, n.medium.r) * smoothstep(0.7, 2.0, depth));
         }
@@ -554,7 +567,7 @@ extension Shaders {
         float3 mirrored = reflect(-view, normal);
         mirrored.y = abs(mirrored.y) + 0.04 * rough;
         // Muddy, sheltered water mirrors the sky less than open sea.
-        color = mix(color, skyColor(normalize(mirrored), float3(0.0, -1.0, 0.0)), fresnel * (1.0 - (vietnam ? 0.60 : 0.2) * fresh));
+        color = mix(color, skyColor(normalize(mirrored), float3(0.0, -1.0, 0.0)), fresnel * (1.0 - (brownSea ? 0.60 : 0.2) * fresh));
 
         // Glitter: the share of small facets tilted just right to show the sun.
         float3 halfway = normalize(view + scene.sun.xyz);
@@ -567,9 +580,9 @@ extension Shaders {
 
         // Surf on the beach and where the swell breaks on a reef.
         if (fresh < 0.5) {
-            float phase = depth * (pacific ? 5.5 : 7.0) + time * 0.55 + n.medium.r * 7.0;
+            float phase = depth * (clearSea ? 5.5 : 7.0) + time * 0.55 + n.medium.r * 7.0;
             float surf = smoothstep(0.55, 1.0, sin(phase)) * (1.0 - smoothstep(0.35, 1.15, depth)) + (1.0 - smoothstep(0.02, 0.12, depth));
-            surf *= smoothstep(0.25, 0.60, n.small.r * 0.6 + n.medium.a * 0.5) * (korea ? 0.12 : 0.85);
+            surf *= smoothstep(0.25, 0.60, n.small.r * 0.6 + n.medium.a * 0.5) * (greySea ? 0.12 : 0.85);
             color = mix(color, float3(0.80, 0.83, 0.84) * foam, saturate(surf) * 0.8);
             // Whitecaps far out.
             float crest = (long_.z * 0.6 + mid.z * 0.7 + short_.z * 0.25) * gust;
@@ -684,12 +697,12 @@ extension Shaders {
                 // Not `at.y`, which follows the triangles and jumps with them; see TerrainTiles.lowland.
                 float low = lowlands.sample(tileSampler, fineAt, in.slot, level(0)).r;
                 if (in.morph > 0.0) { low = mix(low, coarseLowlands.sample(tileSampler, coarseAt, in.slot, level(0)).r, in.morph); }
-                float sandy = (1.0 - smoothstep(0.7, 2.4, low * 8.0 - (korea || pacific ? 0.4 : 0.0))) * (1.0 - smoothstep(1.6, 3.4, at.dry));
+                float sandy = (1.0 - smoothstep(0.7, 2.4, low * 8.0 - (greySea || clearSea ? 0.4 : 0.0))) * (1.0 - smoothstep(1.6, 3.4, at.dry));
                 // Bars in the big rivers lie above sea level.
-                if (vietnam || korea) { sandy = max(sandy, (1.0 - smoothstep(0.25, 0.8, at.dry)) * (1.0 - at.farm) * 0.8); }
+                if (brownSea || greySea) { sandy = max(sandy, (1.0 - smoothstep(0.25, 0.8, at.dry)) * (1.0 - at.farm) * 0.8); }
                 albedo = mix(albedo, shoreGround(at, n), sandy);
                 bumps *= 1.0 - sandy;
-                wet = max(wet, korea ? sandy * 0.35 * (1.0 - smoothstep(0.0, 0.5, at.dry)) : 0.0);
+                wet = max(wet, greySea ? sandy * 0.35 * (1.0 - smoothstep(0.0, 0.5, at.dry)) : 0.0);
             }
 
             if (at.pixel < 6.0 && wood < 1.0) {
@@ -762,6 +775,15 @@ extension Shaders {
                 bumps *= 1.0 - 0.55 * snow;
             }
 
+            if (snowy) {
+                // Deep on the high ground and thin in the valleys, with the furrows, the hedges and the roads showing through.
+                float lying = smoothstep(60.0, 420.0, at.y + (n.large.a - 0.5) * 260.0) * 0.62 + 0.36 + (n.medium.a - 0.5) * 0.55 + (n.small.a - 0.5) * 0.25;
+                lying = smoothstep(0.30, 0.75, lying) * (1.0 - 0.68 * wood) * (1.0 - 0.40 * smoothstep(0.42, 0.56, at.town));
+                lying *= 1.0 - 0.55 * line(at.road, 3.4, max(fwidth(at.road), 0.02));
+                albedo = mix(albedo, float3(0.40, 0.42, 0.46), lying * 0.86);
+                bumps *= 1.0 - 0.45 * lying;
+            }
+
             if (!plain && in.airfield < 8) {
                 // Mown grass around the runway, worn where traffic crosses it.
                 AirfieldShape field = land.airfields[in.airfield];
@@ -786,9 +808,9 @@ extension Shaders {
         }
         if (!plain && waterCover > 0.0) {
             float3 water = seaColor(at, n, max(depth, 0.0), at.farm, hidden, toEye, view, waves);
-            // Bridges: roads simply carry on over water that is not too wide.
-            if (at.road < 12.0 && at.farm > 0.5 && !pacific) {
-                float bridge = line(at.road, 2.6, max(fwidth(at.road), 0.02)) * (1.0 - smoothstep(5000.0, 9000.0, at.distance));
+            // Bridges: roads simply carry on over the water.
+            if (at.road < 12.0 && !clearSea) {
+                float bridge = line(at.road, 4.0, max(fwidth(at.road), 0.02)) * (1.0 - smoothstep(5000.0, 9000.0, at.distance));
                 water = mix(water, float3(0.26, 0.25, 0.23), bridge);
             }
             color = mix(color, water, waterCover);

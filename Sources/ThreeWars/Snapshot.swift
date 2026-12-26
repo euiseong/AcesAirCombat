@@ -27,7 +27,9 @@ enum Snapshot {
     static func write(to url: URL, options: LaunchOptions) throws {
         let renderer = try Renderer()
         // Never the player's own logbook: a test picture must not depend on it or change it.
-        var game = Game(options: options, logbook: Logbook())
+        var book = Logbook()
+        book.settings.isArcade = options.isArcade
+        var game = Game(options: options, logbook: book)
         var session = FlightSession(options: options)
         if let view = options.view.flatMap(CameraRig.Mode.init(rawValue:)) { session.look(view) }
         let isGame = options.page != nil || options.mission != nil
@@ -94,7 +96,7 @@ enum Snapshot {
         guard let buffer = renderer.queue.makeCommandBuffer() else { throw RenderError.resourceCreationFailed }
         var picture = isGame ? game.frame(canvas: canvas) : session.frame(canvas: canvas, era: options.era)
         if picture.map != nil, let mission = game.flow.mission {
-            Charts.finish(mission.theater)
+            Charts.finish(mission.region)
             picture = game.frame(canvas: canvas)
         }
         DemoScene.apply(options.demo, to: &picture)

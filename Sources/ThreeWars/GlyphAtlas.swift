@@ -28,7 +28,10 @@ final class GlyphAtlas {
     private let scale: CGFloat = 2   // pixels per point, for Retina displays
     private var layouts: [LayoutKey: Layout] = [:]
     private var glyphs: [GlyphKey: PlacedGlyph] = [:]
-    private var penX = 0
+    /// Where a row starts. Round the edge of a letter the coordinates run a little beyond it, and below zero they mean
+    /// a solid shape: a letter right at the edge of the sheet would get a bar at its side.
+    private static let margin = 2
+    private var penX = GlyphAtlas.margin
     private var penY = 0
     private var rowHeight = 0
 
@@ -44,7 +47,7 @@ final class GlyphAtlas {
         texture = fresh
         layouts.removeAll()
         glyphs.removeAll()
-        (penX, penY, rowHeight, isFull) = (0, 0, 0, false)
+        (penX, penY, rowHeight, isFull) = (Self.margin, 0, 0, false)
     }
 
     private static func sheet(_ side: Int, on device: MTLDevice) throws -> MTLTexture {
@@ -95,8 +98,8 @@ final class GlyphAtlas {
         let width = Int((bounds.maxX * scale).rounded(.up) + 1 - left)
         let height = Int((bounds.maxY * scale).rounded(.up) + 1 - bottom)
 
-        if penX + width > side { penX = 0; penY += rowHeight; rowHeight = 0 }
-        guard width <= side, penY + height <= side else {
+        if penX + width > side { penX = Self.margin; penY += rowHeight; rowHeight = 0 }
+        guard penX + width <= side, penY + height <= side else {
             isFull = true
             return nil
         }

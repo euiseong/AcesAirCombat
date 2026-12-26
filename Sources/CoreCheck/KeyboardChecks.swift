@@ -4,7 +4,7 @@ import simd
 
 /// What players do on and near the ground: keys held too long, taps that come too late, runs off the end, wheels up too early.
 func keyboardChecks() {
-    let terrains = Dictionary(uniqueKeysWithValues: Theater.allCases.map { ($0, TheaterTerrain(theater: $0)) })
+    let terrains = Dictionary(uniqueKeysWithValues: Theater.allCases.map { ($0, MappedTerrain.of($0.home)) })
     for spec in Roster.all.map(\.spec) {
         guard let plan = GearPlan.plan(for: spec.id), let terrain = terrains[spec.theater] else { continue }
         checkHelp(FieldTrial(spec, terrain: terrain, helps: true))
@@ -61,6 +61,7 @@ private struct KeyTrial {
     init(_ trial: FieldTrial, at way: RunwayEnd, battle: Battle, throttle: Double, flaps: Double) {
         (self.way, plan, self.battle) = (way, trial.plan, battle)
         fingers = Fingers(throttle: throttle, flaps: flaps)
+        self.battle.combatants[0].flight.leadsStick = true
     }
 
     var craft: Combatant { battle.combatants[0] }
@@ -205,7 +206,7 @@ private func checkPedals(_ trial: FieldTrial, isTailWheel: Bool) {
 
 // MARK: Off the airfield
 
-private func slope(_ terrain: TheaterTerrain, _ x: Double, _ z: Double) -> Double {
+private func slope(_ terrain: MappedTerrain, _ x: Double, _ z: Double) -> Double {
     hypot(terrain.height(x: x + 6, z: z) - terrain.height(x: x - 6, z: z), terrain.height(x: x, z: z + 6) - terrain.height(x: x, z: z - 6)) / 12
 }
 
@@ -246,17 +247,24 @@ private func checkCountry(_ trial: FieldTrial) {
     check("\(trial.spec.id): rolls as well on the taxiway as on the runway, not on grass", abs(rolls[0] - rolls[1]) < 0.01 && rolls[2] < rolls[0] - 2,
           rolls.map { String(format: "%.1f", $0) }.joined(separator: ", ") + " m/s after 10 s")
 
-    // Across the field, down from the airfield and up the hill beside it.
-    let end = trial.wayIn, start = end.threshold + end.direction * 1_500
-    var roll = country(trial, at: start, speed: 20, heading: end.heading - .pi / 2), steepest = 0.0
-    roll.run(90) { run in
+    // Over open fields and up a hill to the north.
+    func isHill(_ x: Double, _ z: Double) -> Bool {
+        guard slope(terrain, x, z) < 0.05, terrain.surface(x: x, z: z) == .farmland else { return false }
+        let slopes = stride(from: 0.0, through: 1_000, by: 25).map { slope(terrain, x, z - $0) }, steep = slopes.max() ?? 0
+        return steep > 0.10 && steep < 0.18 && terrain.height(x: x, z: z - 1_000) > terrain.height(x: x, z: z) + 20
+            && stride(from: 0.0, through: 1_100, by: 20).allSatisfy { away in [-60.0, 0, 60].allSatisfy { terrain.surface(x: x + $0, z: z - away) == .farmland } }
+    }
+    guard var hill = search(isHill) else { return check("\(trial.spec.id): finds a hill to roll up", false) }
+    hill.y = terrain.height(x: hill.x, z: hill.z)
+    var roll = country(trial, at: hill, speed: 20), steepest = 0.0
+    roll.run(48) { run in
         run.fingers.hold(.power, run.speed < 20 && run.fingers.input.throttle < 0.6)
         run.fingers.hold(.idle, run.speed > 20)
         steepest = max(steepest, slope(terrain, run.craft.position.x, run.craft.position.z))
         return true
     }
     let place = roll.craft.position, clearance = place.y - terrain.height(x: place.x, z: place.z) - trial.plan.standingHeight
-    check("\(trial.spec.id): rolls up the hill beside the airfield without sinking in", steepest > 0.09 && roll.isWhole && abs(clearance) < 0.2,
+    check("\(trial.spec.id): rolls up a hill without sinking in", steepest > 0.09 && roll.isWhole && abs(clearance) < 0.2,
           roll.text + String(format: ", %.2f m off the ground, slope %.2f", clearance, steepest))
 
     if var field = search(isField) {
@@ -281,7 +289,7 @@ private func checkShore(_ trial: FieldTrial) {
 
 // MARK: How it ends
 
-private func checkEndings(_ spec: AircraftSpec, _ terrain: TheaterTerrain) {
+private func checkEndings(_ spec: AircraftSpec, _ terrain: MappedTerrain) {
     // Wheels up a moment after lift-off and power off: down on the belly, seconds into the flight.
     var hop = Sortie(.freeFlight(for: spec), fighter: spec, terrain: terrain, start: .runway, seed: 1)
     var fingers = Fingers(throttle: 0, flaps: 0.5), hasLeft = false

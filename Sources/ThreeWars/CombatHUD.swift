@@ -7,6 +7,7 @@ struct CombatHUD {
     let camera: CameraPose
     let era: Era
     let difficulty: Difficulty
+    var isArcade = false
 
     static let friend = SIMD4<Float>(0.45, 0.80, 1.0, 0.95)
     static let foe = SIMD4<Float>(1.0, 0.36, 0.22, 0.95)
@@ -195,7 +196,7 @@ struct CombatHUD {
                                   at: targetPosition, velocity: target.velocity),
               let spot = screen(camera.position + aim.direction * 1_000, on: hud) else { return }
         let isClose = distance < 450
-        hud.circle(spot, radius: 9, width: 2, color: isClose ? Self.good : Self.plain)
+        hud.circle(spot, radius: isArcade ? 14 : 9, width: 2, color: isClose ? Self.good : Self.plain)
         hud.disc(spot, radius: 2, color: isClose ? Self.good : Self.plain)
         if let from = screen(targetPosition, on: hud) { hud.line(from, spot, width: 1, color: Self.plain * SIMD4(1, 1, 1, 0.35)) }
     }
@@ -209,7 +210,7 @@ struct CombatHUD {
     ) {
         let missile = load.missile
         let isReady = shot.isValid
-        let ring = min(Float(tan(min(missile.seekerHalfAngle, 40).radians)) * scale(on: hud), hud.size.y * 0.36)
+        let ring = min(Float(tan(min(shot.seekerHalfAngle, 40).radians)) * scale(on: hud), hud.size.y * 0.36)
         if let nose {
             let color = (isReady ? Self.good : Self.plain) * SIMD4(1, 1, 1, isReady ? 0.9 : 0.25), width: Float = isReady ? 2.5 : 1
             // In pieces, from one mirror to the next.
@@ -232,23 +233,34 @@ struct CombatHUD {
                 }
             }
         }
-        hud.text("\(missile.name) \(left)발", at: SIMD2(hud.size.x - 20, y), size: 14, color: left == 0 ? Self.warning : Self.plain, align: .right)
-        hud.text(isReady ? "발사 가능" : Self.reason(shot.refusal), at: SIMD2(hud.size.x - 20, y + 20), size: 14,
+        hud.text(Self.stock(missile, isArcade ? nil : left), at: SIMD2(hud.size.x - 20, y), size: 14, color: left == 0 ? Self.warning : Self.plain, align: .right)
+        hud.text(isReady ? tr("발사 가능", "Ready to fire") : Self.reason(shot.refusal), at: SIMD2(hud.size.x - 20, y + 20), size: 14,
                  color: isReady ? Self.good : Self.plain * SIMD4(1, 1, 1, 0.7), align: .right)
     }
+
+    /// `count` is nil where they never run out.
+    static func stock(_ missile: MissileSpec, _ count: Int?) -> String {
+        guard let count else { return "\(missile.name) ×∞" }
+        return tr("\(missile.name) \(count)발", "\(missile.name) ×\(count)")
+    }
+
+    static var endless: String { tr("무제한", "unlimited") }
+
+    /// All that can stand below the missile.
+    static var reasons: [String] { MissileRefusal.allCases.map(reason) }
 
     private static func reason(_ refusal: MissileRefusal?) -> String {
         switch refusal {
         case nil: return ""
-        case .noMissile: return "남은 미사일 없음"
-        case .noTarget: return "표적 없음"
-        case .tooMuchG: return "선회를 풀 것"
-        case .outsideSeeker: return "표적을 원 안으로"
-        case .wrongAspect: return "표적의 뒤로 돌아갈 것"
-        case .sunInSeeker: return "태양에 가림"
-        case .groundClutter: return "지면에 가림"
-        case .tooClose: return "너무 가까움"
-        case .tooFar: return "너무 멂"
+        case .noMissile: return tr("남은 미사일 없음", "No missiles left")
+        case .noTarget: return tr("표적 없음", "No target")
+        case .tooMuchG: return tr("선회를 풀 것", "Ease the turn")
+        case .outsideSeeker: return tr("표적을 원 안으로", "Target into the ring")
+        case .wrongAspect: return tr("표적의 뒤로 돌아갈 것", "Get behind the target")
+        case .sunInSeeker: return tr("태양에 가림", "Blinded by the sun")
+        case .groundClutter: return tr("지면에 가림", "Lost in ground clutter")
+        case .tooClose: return tr("너무 가까움", "Too close")
+        case .tooFar: return tr("너무 멂", "Too far")
         }
     }
 
@@ -289,24 +301,27 @@ struct CombatHUD {
         hud.text(Self.range(reach), at: center + SIMD2(0, radius + 15), size: 11, color: Self.plain * SIMD4(1, 1, 1, 0.7), align: .center)
     }
 
+    static func alarm(hour: Int, distance: Double) -> String {
+        tr("미사일! \(hour)시 방향  \(range(distance))", "Missile! \(hour) o'clock \(range(distance))")
+    }
+
     /// `place` is the middle of the foot of the alarm.
     func paintThreats(_ battle: Battle, me: Combatant, position: Vec3, clock: Double, at place: SIMD2<Float>, on hud: inout HUDCanvas) {
         let coming = battle.missiles.filter { $0.target == me.id }.min { simd_distance($0.position, position) < simd_distance($1.position, position) }
         guard let coming, sin(clock * 14) > -0.4 else { return }
         let seen = me.attitude.inverse.act(coming.position - position)
         let hour = (Int((atan2(seen.x, -seen.z) / (.pi / 6)).rounded()) + 11) % 12 + 1
-        hud.text("미사일! \(hour)시 방향  \(Self.range(simd_distance(coming.position, position)))",
-                 at: place, size: 22, color: Self.warning, align: .center)
+        hud.text(Self.alarm(hour: hour, distance: simd_distance(coming.position, position)), at: place, size: 22, color: Self.warning, align: .center)
     }
 
     /// The list ends above `bottom`.
     func paintDamage(_ craft: Combatant, top: Float, bottom: Float, on hud: inout HUDCanvas) {
         let damage = craft.damage
         var lines: [(String, SIMD4<Float>)] = []
-        if damage.onFire { lines.append(("화재", Self.warning)) }
-        if damage.fuelLeak > 0.1 { lines.append(("연료 누출", Self.warning)) }
-        for (name, health) in [("기체", damage.structure), ("엔진", damage.engine), ("조종", damage.controls),
-                               ("왼쪽 날개", damage.leftWing), ("오른쪽 날개", damage.rightWing), ("조종사", damage.pilot)] where health < 0.95 {
+        if damage.onFire { lines.append((tr("화재", "Fire"), Self.warning)) }
+        if damage.fuelLeak > 0.1 { lines.append((tr("연료 누출", "Fuel leak"), Self.warning)) }
+        for (name, health) in [(tr("기체", "Airframe"), damage.structure), (tr("엔진", "Engine"), damage.engine), (tr("조종", "Controls"), damage.controls),
+                               (tr("왼쪽 날개", "Left wing"), damage.leftWing), (tr("오른쪽 날개", "Right wing"), damage.rightWing), (tr("조종사", "Pilot"), damage.pilot)] where health < 0.95 {
             let color = health < 0.35 ? Self.warning : health < 0.7 ? SIMD4(1, 0.70, 0.25, 0.95) : Self.plain
             lines.append(("\(name) \(Int((health * 100).rounded()))%", color))
         }
@@ -321,7 +336,7 @@ struct CombatHUD {
 
     func paintGoals(_ report: SortieReport, mission: Mission, on hud: inout HUDCanvas) {
         for (index, state) in report.goals.enumerated() {
-            let mark = state.status == .done ? "완료 · " : state.status == .lost ? "실패 · " : ""
+            let mark = state.status == .done ? tr("완료 · ", "Done · ") : state.status == .lost ? tr("실패 · ", "Failed · ") : ""
             let color = state.status == .done ? Self.good : state.status == .lost ? Self.warning : Self.plain
             var text = mark + state.goal.text(in: mission)
             if state.status == .open, state.count > 0 { text += "  (\(state.count))" }

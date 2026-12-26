@@ -11,20 +11,20 @@ enum SortieLab {
     }
 
     /// `only` picks the missions whose id begins with it.
-    static func run(seed: UInt64, only: String, terrain: (Theater) -> any TerrainSource) -> Bool {
+    static func run(seed: UInt64, only: String, terrain: (Region) -> any TerrainSource) -> Bool {
         var jobs: [(mission: Mission, fighter: AircraftSpec)] = []
         for mission in Mission.all where mission.id.hasPrefix(only) {
             for craft in Roster.fighters(era: mission.theater.era, side: mission.side) where craft.spec.theater == mission.theater {
                 jobs.append((mission, craft.spec))
             }
         }
-        let grounds = Dictionary(uniqueKeysWithValues: Theater.allCases.map { ($0, terrain($0)) })
+        let grounds = Dictionary(uniqueKeysWithValues: Set(jobs.map(\.mission.region)).map { ($0, terrain($0)) })
         var outcomes = [Outcome](repeating: Outcome(), count: jobs.count)
         outcomes.withUnsafeMutableBufferPointer { buffer in
             nonisolated(unsafe) let slots = buffer
             let work = jobs
             DispatchQueue.concurrentPerform(iterations: work.count) { index in
-                slots[index] = fly(work[index].mission, work[index].fighter, on: grounds[work[index].mission.theater]!, seed: seed)
+                slots[index] = fly(work[index].mission, work[index].fighter, on: grounds[work[index].mission.region]!, seed: seed)
             }
         }
         for outcome in outcomes { print(outcome.line) }

@@ -251,7 +251,8 @@ final class TerrainTiles {
                             0.5 - 0.5 * slopeX * up, 0.5 - 0.5 * slopeZ * up, 0.5 + 0.5 * (cover.forest - cover.town), use
                         )
                         shapes[row * count + column] = SIMD4<UInt8>(clamping: simd_int(packed * 255 + 0.5))
-                        lows[row * count + column] = UInt8((here.height / Self.lowlandRange).clamped(0, 1) * 255 + 0.5)
+                        // Beaches are for the sea: a river counts as high up.
+                        lows[row * count + column] = here.fresh > 0.5 ? 255 : UInt8((here.height / Self.lowlandRange).clamped(0, 1) * 255 + 0.5)
                         let edge = SIMD2<Double>(here.depth / Double(Self.depthRange), cover.road / GroundCover.farFromRoad)
                         shores[row * count + column] = SIMD2<Int16>(clamping: simd_int(simd_clamp(edge, SIMD2(repeating: -1), SIMD2(repeating: 1)) * 32_767))
                     }

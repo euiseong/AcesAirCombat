@@ -13,6 +13,7 @@ struct Game {
     private var heardPage: GameFlow.Page?
     private var hasFocus = true
     private var clock = 0.0
+    private var background: (any TerrainSource)?    // the country behind the menus
     private(set) var wantsToQuit = false
     private var sorties: UInt64 = 0
     /// True from take-off until the ground below has been built: time stands still and the picture says so.
@@ -21,6 +22,7 @@ struct Game {
     init(options: LaunchOptions, logbook: Logbook, sound: SoundSystem? = nil) {
         self.options = options
         self.sound = sound
+        Language.current = options.language ?? logbook.settings.language ?? .ofSystem
         flow = GameFlow(logbook: logbook, keepsRecords: options.snapshotPath == nil && !options.autopilot)
         if let page = options.page.flatMap(GameFlow.Page.init(rawValue:)) {
             flow.jump(to: page, mission: options.mission, fighter: options.fighter, start: options.start)
@@ -127,7 +129,7 @@ struct Game {
         }
         guard flow.page != heardPage, !isWaiting else { return }
         heardPage = flow.page
-        let era = flow.theater.era
+        let era = flow.region.theater.era
         switch flow.page {
         case .flight:
             sound.stopMusic()
@@ -158,11 +160,11 @@ struct Game {
     }
 
     /// Shown while the ground is being built.
-    func loadingFrame(canvas: SIMD2<Float>) -> SceneFrame {
+    mutating func loadingFrame(canvas: SIMD2<Float>) -> SceneFrame {
         var frame = backdrop()
         frame.hud.size = canvas
         frame.hud.box(.zero, canvas, color: SIMD4(0.01, 0.012, 0.015, 0.9))
-        frame.hud.text("출격 준비 중", at: canvas / 2, size: 26, color: SIMD4(0.94, 0.92, 0.84, 1), align: .center)
+        frame.hud.text(tr("출격 준비 중", "Getting ready"), at: canvas / 2, size: 26, color: SIMD4(0.94, 0.92, 0.84, 1), align: .center)
         return frame
     }
 
@@ -177,7 +179,7 @@ struct Game {
             if let spec = flow.shownFighter { present(spec, aspect: Double(canvas.x / canvas.y), in: &frame) }
         }
         frame.hud = flow.paint(size: canvas)
-        if flow.page == .briefing, let mission = flow.mission { frame.map = Charts.sheet(of: mission.theater) }
+        if flow.page == .briefing, let mission = flow.mission { frame.map = Charts.sheet(of: mission.region) }
         return frame
     }
 
@@ -190,12 +192,14 @@ struct Game {
         frame.aircraft = [AircraftInstance(specID: spec.id, position: place, attitude: frame.camera.attitude * turn, power: 0.9)]
     }
 
-    /// A slow turn high over the chosen theater, behind the menus.
-    private func backdrop() -> SceneFrame {
+    /// A slow turn high over the chosen country, behind the menus.
+    private mutating func backdrop() -> SceneFrame {
         let heading = clock * 0.012 + 0.6
         let look = Quat(angle: -heading, axis: Vec3(0, 1, 0)) * Quat(angle: -0.06, axis: BodyAxis.right)
         var place = Vec3(6_000 * sin(heading * 0.7), 1_900, 6_000 * cos(heading * 0.7))
-        let terrain = Theaters.terrain(flow.theater)
+        // The last one stays until the next has been read.
+        let terrain = Countries.terrainIfReady(flow.region) ?? background ?? Countries.terrain(flow.region)
+        background = terrain
         place.y = max(place.y, terrain.height(x: place.x, z: place.z) + 450)
         var frame = SceneFrame(camera: CameraPose(position: place, attitude: look), time: clock)
         frame.terrain = terrain

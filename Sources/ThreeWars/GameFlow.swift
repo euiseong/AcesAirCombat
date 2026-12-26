@@ -50,13 +50,13 @@ struct GameFlow {
     var shownFighter: AircraftSpec? { page == .fighter && fighters.indices.contains(focus) ? fighters[focus].spec : nil }
 
     /// The ground to show behind the menus.
-    var theater: Theater {
-        if page == .result, let mission { return mission.theater }
-        if let fighter, trail.contains(where: { $0.page == .fighter }) || page == .fighter { return fighter.theater }
+    var region: Region {
+        if page == .result || page == .briefing, let mission { return mission.region }
+        if let fighter, trail.contains(where: { $0.page == .fighter }) || page == .fighter { return fighter.theater.home }
         switch era {
-        case .korea: return .korea
-        case .vietnam: return .vietnam
-        default: return .europe
+        case .korea: return Theater.korea.home
+        case .vietnam: return Theater.vietnam.home
+        default: return Theater.europe.home
         }
     }
 
@@ -83,7 +83,7 @@ struct GameFlow {
         side = chosen.side
         fighter = craft.spec
         mission = chosen
-        map = MissionMap(chosen, terrain: Theaters.terrain(chosen.theater))
+        map = MissionMap(chosen, terrain: Countries.terrain(chosen.region))
         let order: [Page] = [.title, .era, .side, .fighter, .mission, .briefing]
         let depth = page == .departure ? 4 : order.firstIndex(of: page) ?? 0
         trail = order.prefix(depth).map { ($0, 0) }
@@ -183,7 +183,8 @@ struct GameFlow {
         guard let mission, let fighter, !report.goals.isEmpty else { return }
         logbook.entries.append(Logbook.Entry(
             date: Date(), missionID: mission.id, aircraftID: fighter.id, succeeded: report.succeeded,
-            survived: !report.fate.isLoss || report.fate == .bailedOut, victories: report.victories
+            survived: !report.fate.isLoss || report.fate == .bailedOut, victories: report.victories,
+            isArcade: logbook.settings.isArcade
         ))
         if keepsRecords { logbook.save() }
     }
@@ -198,27 +199,28 @@ struct GameFlow {
 
     // MARK: Choices
 
-    private static let titleEntries: [(title: String, note: String)] = [
-        ("임무 비행", "역사 속 전역을 무대로 한 24개의 출격"),
-        ("바로 교전", "비슷한 상대와 2 대 2로 즉시 싸우기"),
-        ("자유 비행", "적 없이 기체 익히기. 이륙과 착륙 연습"),
-        ("비행 기록", ""), ("조작법", ""), ("설정", ""), ("끝내기", ""),
-    ]
-    private static let departureEntries: [(title: String, note: String, start: SortieStart)] = [
-        ("공중에서 시작", "고도 2,000 m에서 바로 비행", .air),
-        ("활주로에서 이륙", "시동이 걸린 채 활주로 끝에서 시작", .runway),
-        ("착륙 연습", "활주로 7 km 앞, 접근 경로 위에서 시작", .approach),
-    ]
-    private static let briefingEntries: [(title: String, note: String, start: SortieStart)] = [
-        ("공중에서 시작", "편대와 함께 임무 구역에서", .air),
-        ("활주로에서 이륙", "집결점까지 날아가면 편대가 합류", .runway),
-    ]
-    private static let pauseEntries: [(title: String, note: String)] = [
-        ("계속 비행", ""), ("처음부터 다시", ""), ("조작법", ""), ("비행 끝내기", ""),
-    ]
-    private static let resultEntries: [(title: String, note: String)] = [
-        ("다시 출격", ""), ("다른 임무 고르기", ""), ("처음 화면", ""),
-    ]
+    // Made anew each time: the player may change the language.
+    private static var titleEntries: [(title: String, note: String)] { [
+        (tr("임무 비행", "Missions"), tr("역사 속 전역을 무대로 한 24개의 출격", "24 sorties set in the campaigns of history")),
+        (tr("바로 교전", "Quick Fight"), tr("비슷한 상대와 2 대 2로 즉시 싸우기", "Two against two, evenly matched, at once")),
+        (tr("자유 비행", "Free Flight"), tr("적 없이 기체 익히기. 이륙과 착륙 연습", "No enemies. Learn to fly, take off and land")),
+        (tr("비행 기록", "Logbook"), ""), (tr("조작법", "Controls"), ""), (tr("설정", "Settings"), ""), (tr("끝내기", "Quit"), ""),
+    ] }
+    private static var departureEntries: [(title: String, note: String, start: SortieStart)] { [
+        (tr("공중에서 시작", "Start in the air"), tr("고도 2,000 m에서 바로 비행", "Flying at 2,000 m right away"), .air),
+        (tr("활주로에서 이륙", "Take off from the runway"), tr("시동이 걸린 채 활주로 끝에서 시작", "At the end of the runway, engine running"), .runway),
+        (tr("착륙 연습", "Practice landing"), tr("활주로 7 km 앞, 접근 경로 위에서 시작", "On the approach, 7 km from the runway"), .approach),
+    ] }
+    private static var briefingEntries: [(title: String, note: String, start: SortieStart)] { [
+        (tr("공중에서 시작", "Start in the air"), tr("편대와 함께 임무 구역에서", "With your flight in the mission area"), .air),
+        (tr("활주로에서 이륙", "Take off from the runway"), tr("집결점까지 날아가면 편대가 합류", "Your flight joins you at the assembly point"), .runway),
+    ] }
+    private static var pauseEntries: [(title: String, note: String)] { [
+        (tr("계속 비행", "Resume"), ""), (tr("처음부터 다시", "Start over"), ""), (tr("조작법", "Controls"), ""), (tr("비행 끝내기", "End the flight"), ""),
+    ] }
+    private static var resultEntries: [(title: String, note: String)] { [
+        (tr("다시 출격", "Fly again"), ""), (tr("다른 임무 고르기", "Choose another mission"), ""), (tr("처음 화면", "Title page"), ""),
+    ] }
 
     private var fighters: [HistoricalAircraft] { era.map { Roster.fighters(era: $0, side: side) } ?? [] }
     private var missions: [Mission] {
@@ -236,7 +238,7 @@ struct GameFlow {
         case .briefing: return Self.briefingEntries.count
         case .paused: return Self.pauseEntries.count
         case .result: return Self.resultEntries.count
-        case .settings: return 5
+        case .settings: return 7
         case .flight, .logbook, .controls: return 0
         }
     }
@@ -262,7 +264,7 @@ struct GameFlow {
         case .fighter:
             let spec = fighters[focus].spec
             fighter = spec
-            Charts.prepare(spec.theater)
+            Countries.prepare(spec.theater.home)
             switch mode {
             case .mission: open(.mission)
             case .skirmish: mission = .skirmish(for: spec); start = .air; trail.append((page, focus)); fly()
@@ -271,7 +273,7 @@ struct GameFlow {
         case .mission:
             let chosen = missions[focus]
             mission = chosen
-            map = MissionMap(chosen, terrain: Theaters.terrain(chosen.theater))
+            map = MissionMap(chosen, terrain: Countries.terrain(chosen.region))
             open(.briefing)
         case .departure:
             start = Self.departureEntries[focus].start
@@ -311,10 +313,16 @@ struct GameFlow {
             let all = Difficulty.allCases
             let index = all.firstIndex(of: settings.difficulty) ?? 0
             settings.difficulty = all[(index + step + all.count) % all.count]
-        case 1: settings.effectsVolume = Self.stepped(settings.effectsVolume, step)
-        case 2: settings.musicVolume = Self.stepped(settings.musicVolume, step)
-        case 3: settings.pullIsUpArrow.toggle()
-        default: settings.realCockpit.toggle()
+        case 1: settings.isArcade.toggle()
+        case 2: settings.effectsVolume = Self.stepped(settings.effectsVolume, step)
+        case 3: settings.musicVolume = Self.stepped(settings.musicVolume, step)
+        case 4: settings.pullIsUpArrow.toggle()
+        case 5: settings.realCockpit.toggle()
+        default:
+            let all: [Language?] = [nil] + Language.allCases
+            let index = all.firstIndex(of: settings.language) ?? 0
+            settings.language = all[(index + step + all.count) % all.count]
+            Language.current = settings.language ?? .ofSystem
         }
         logbook.settings = settings
         if keepsRecords { logbook.save() }
@@ -341,53 +349,59 @@ struct GameFlow {
         case .title:
             painter.canvas.gradient(Area(0, 0, size.x * 0.7, size.y), from: MenuPainter.shade, to: SIMD4(0, 0, 0, 0))
             painter.canvas.box(SIMD2(margin, 96 * unit), SIMD2(54 * unit, 4), color: painter.accent)
-            painter.canvas.text("세 전쟁의 하늘", at: SIMD2(margin, 168 * unit), size: 58 * unit, color: MenuPainter.ink)
+            painter.canvas.text(gameTitle, at: SIMD2(margin, 168 * unit), size: 58 * unit, color: MenuPainter.ink)
             painter.canvas.text("1944   ·   1950   ·   1965", at: SIMD2(margin + 3, 204 * unit), size: 16 * unit, color: painter.accent)
             painter.list(Self.titleEntries, focus: focus, at: SIMD2(margin, 252 * unit), width: 400 * unit)
-            painter.footer("방향키 또는 마우스로 고르고, 엔터로 결정")
+            painter.footer(tr("방향키 또는 마우스로 고르고, 엔터로 결정", "Choose with the arrow keys or the mouse, select with Enter"))
         case .era:
-            painter.header("어느 하늘로 갈까요", path: [modeTitle])
+            painter.header(tr("어느 하늘로 갈까요", "Which sky will it be?"), path: [modeTitle])
             painter.cards(Era.allCases.map { ($0.years, $0.title, $0.summary, MenuPainter.accent($0)) }, focus: focus, top: top)
-            painter.footer("←  →  고르기      엔터  결정      esc  뒤로")
+            painter.footer(tr("←  →  고르기      엔터  결정      esc  뒤로", "←  →  choose      Enter  select      esc  back"))
         case .side:
             guard let era else { break }
-            painter.header("어느 편에서 날까요", path: path)
+            painter.header(tr("어느 편에서 날까요", "Which side will you fly for?"), path: path)
             painter.cards(Side.allCases.map { (era.name(of: $0), Roster.fighters(era: era, side: $0).map(\.spec.name).joined(separator: ", "),
                                                era.summary(of: $0), painter.accent) }, focus: focus, top: top)
-            painter.footer("←  →  고르기      엔터  결정      esc  뒤로")
+            painter.footer(tr("←  →  고르기      엔터  결정      esc  뒤로", "←  →  choose      Enter  select      esc  back"))
         case .fighter:
             guard let era else { break }
-            painter.header("기체를 고르십시오", path: path)
+            painter.header(tr("기체를 고르십시오", "Choose your aircraft"), path: path)
             painter.list(fighters.map { ($0.spec.name, $0.spec.theater.title) }, focus: focus, at: SIMD2(margin, top), width: 330 * unit)
             let rivals = Side.allCases.flatMap { Roster.fighters(era: era, side: $0) }
+            let shown = fighters[focus].spec
+            let hard = mode == .mission ? Mission.available(theater: shown.theater, side: side).filter { $0.drawback(of: shown) != nil }.map(\.title) : []
             let width = 440 * unit, height = 336 * unit
-            painter.fighterCard(fighters[focus].spec, rivals: rivals, in: Area(size.x - margin - width, size.y - height - 56 * unit, width, height))
-            painter.footer("↑  ↓  고르기      엔터  결정      esc  뒤로")
+            painter.fighterCard(shown, rivals: rivals, hard: hard, in: Area(size.x - margin - width, size.y - height - 56 * unit, width, height))
+            painter.footer(tr("↑  ↓  고르기      엔터  결정      esc  뒤로", "↑  ↓  choose      Enter  select      esc  back"))
         case .departure:
-            painter.header("어디서 시작할까요", path: path)
+            painter.header(tr("어디서 시작할까요", "Where do you begin?"), path: path)
             painter.list(Self.departureEntries.map { ($0.title, $0.note) }, focus: focus, at: SIMD2(margin, top), width: 400 * unit)
-            painter.footer("↑  ↓  고르기      엔터  출격      esc  뒤로")
+            painter.footer(tr("↑  ↓  고르기      엔터  출격      esc  뒤로", "↑  ↓  choose      Enter  fly      esc  back"))
         case .mission:
-            painter.header("임무를 고르십시오", path: path)
+            painter.header(tr("임무를 고르십시오", "Choose a mission"), path: path)
             let marks = Set(missions.indices.filter { logbook.completed.contains(missions[$0].id) })
-            painter.list(missions.map { ($0.title, "\($0.date) · \($0.place)") }, focus: focus, at: SIMD2(margin, top), width: 400 * unit, marks: marks)
+            let warnings = Set(missions.indices.filter { index in fighter.map { missions[index].drawback(of: $0) != nil } ?? false })
+            painter.list(missions.map { ($0.title, "\($0.date) · \($0.place)") }, focus: focus, at: SIMD2(margin, top), width: 400 * unit, marks: marks, warnings: warnings)
             let chosen = missions[focus]
             let area = Area(margin + 440 * unit, top, size.x - 2 * margin - 440 * unit, 250 * unit)
             painter.panel(area)
             let x = area.origin.x + 26 * unit, width = area.extent.x - 52 * unit
             let next = painter.canvas.paragraph(chosen.background, at: SIMD2(x, top + 44 * unit), width: width, size: 16 * unit, color: MenuPainter.ink)
-            painter.canvas.text("목표", at: SIMD2(x, next + 18 * unit), size: 13 * unit, color: painter.accent)
+            painter.canvas.text(tr("목표", "Objective"), at: SIMD2(x, next + 18 * unit), size: 13 * unit, color: painter.accent)
             for (index, goal) in chosen.goals.enumerated() {
                 painter.canvas.text(goal.text(in: chosen), at: SIMD2(x, next + (44 + 24 * Float(index)) * unit), size: 15 * unit, color: MenuPainter.ink)
             }
-            painter.footer("↑  ↓  고르기      엔터  브리핑      esc  뒤로")
+            if let fighter, let drawback = chosen.drawback(of: fighter) {
+                paintDrawback(drawback, of: fighter, in: chosen, on: &painter, at: SIMD2(area.origin.x, top + 266 * unit), width: area.extent.x)
+            }
+            painter.footer(tr("↑  ↓  고르기      엔터  브리핑      esc  뒤로", "↑  ↓  choose      Enter  briefing      esc  back"))
         case .briefing:
             paintBriefing(&painter, top: top, path: path)
         case .paused:
             painter.canvas.box(.zero, size, color: SIMD4(0, 0, 0, 0.45))
-            painter.header("일시 정지", path: [mission?.title ?? ""])
+            painter.header(tr("일시 정지", "Paused"), path: [mission?.title ?? ""])
             painter.list(Self.pauseEntries, focus: focus, at: SIMD2(margin, top), width: 360 * unit)
-            painter.footer("esc  계속 비행")
+            painter.footer(tr("esc  계속 비행", "esc  resume"))
         case .result:
             paintResult(&painter, top: top)
         case .logbook:
@@ -396,15 +410,27 @@ struct GameFlow {
             paintControls(&painter, top: top)
         case .settings:
             let settings = logbook.settings
-            painter.header("설정", path: ["세 전쟁의 하늘"])
+            painter.header(tr("설정", "Settings"), path: [gameTitle])
             painter.list([
-                ("난이도   \(settings.difficulty.title)", settings.difficulty.note),
-                ("효과음   \(Int((settings.effectsVolume * 100).rounded()))%", "엔진, 무기, 경고음"),
-                ("음악   \(Int((settings.musicVolume * 100).rounded()))%", "메뉴와 브리핑"),
-                ("위쪽 화살표   \(settings.pullIsUpArrow ? "기수 들기" : "기수 내리기")", settings.pullIsUpArrow ? "화면 방향대로 움직입니다." : "실제 조종간처럼 밀면 내려갑니다."),
-                ("조종석   \(settings.realCockpit ? "실제" : "간이")", settings.realCockpit ? "계기가 계기판 안에 있습니다. 비행 중 1로 바꿉니다." : "시야가 넓고 계기가 화면에 겹칩니다. 비행 중 1로 바꿉니다."),
+                (tr("난이도", "Difficulty") + "   \(settings.difficulty.title)", settings.difficulty.note),
+                (tr("게임 방식", "Mode") + "   " + (settings.isArcade ? arcadeWord : tr("사실적", "Realistic")),
+                 settings.isArcade ? tr("무기와 연료가 무제한이고, 과녁이 넓어 맞히기 쉽습니다.", "Weapons and fuel never run out, and targets are easier to hit.")
+                     : tr("탄약과 연료가 떨어지고, 과녁은 실제 크기입니다.", "Ammunition and fuel run out, and targets are their real size.")),
+                (tr("효과음", "Effects") + "   \(Int((settings.effectsVolume * 100).rounded()))%", tr("엔진, 무기, 경고음", "Engine, weapons, warnings")),
+                (tr("음악", "Music") + "   \(Int((settings.musicVolume * 100).rounded()))%", tr("메뉴와 브리핑", "Menus and briefings")),
+                (tr("위쪽 화살표", "Up arrow") + "   " + (settings.pullIsUpArrow ? tr("기수 들기", "Nose up") : tr("기수 내리기", "Nose down")),
+                 settings.pullIsUpArrow ? tr("화면 방향대로 움직입니다.", "The nose goes the way the arrow points.")
+                     : tr("실제 조종간처럼 밀면 내려갑니다.", "Like a real stick: push to go down.")),
+                (tr("조종석", "Cockpit") + "   " + (settings.realCockpit ? tr("실제", "Real") : tr("간이", "Simple")),
+                 settings.realCockpit ? tr("계기가 계기판 안에 있습니다. 비행 중 1로 바꿉니다.", "The gauges are in the panel. 1 switches in flight.")
+                     : tr("시야가 넓고 계기가 화면에 겹칩니다. 비행 중 1로 바꿉니다.", "A wider view, gauges over the picture. 1 switches in flight.")),
+                // In both languages, for somebody who cannot read the present one.
+                ("언어 · Language   \(settings.language?.name ?? tr("시스템 설정", "System"))",
+                 settings.language == nil ? tr("macOS의 언어를 따릅니다: \(Language.current.name)", "The language of macOS: \(Language.current.name)")
+                     : tr("macOS의 언어와 상관없이 씁니다.", "Whatever the language of macOS is.")),
             ], focus: focus, at: SIMD2(margin, top), width: 460 * unit)
-            painter.footer("←  →  바꾸기      esc  뒤로")
+            paintMapCredits(&painter, top: top)
+            painter.footer(tr("←  →  바꾸기      esc  뒤로", "←  →  change      esc  back"))
         case .flight:
             break
         }
@@ -414,10 +440,26 @@ struct GameFlow {
 
     private var modeTitle: String {
         switch mode {
-        case .mission: return "임무 비행"
-        case .skirmish: return "바로 교전"
-        case .freeFlight: return "자유 비행"
+        case .mission: return tr("임무 비행", "Missions")
+        case .skirmish: return tr("바로 교전", "Quick Fight")
+        case .freeFlight: return tr("자유 비행", "Free Flight")
         }
+    }
+
+    /// Under the mission: what the chosen fighter lacks for it, and which one has it.
+    private func paintDrawback(
+        _ drawback: String, of fighter: AircraftSpec, in mission: Mission, on painter: inout MenuPainter, at corner: SIMD2<Float>, width: Float
+    ) {
+        let unit = painter.unit, inset = 26 * unit, size = 14.5 * unit
+        let better = mission.suitedFighters.map(\.name).joined(separator: ", ")
+        let lines = Typesetter.wrap(drawback, size: size, width: width - 2 * inset).count
+        let height = 78 * unit + Float(lines) * size * 1.55
+        painter.canvas.box(corner, SIMD2(width, height), color: MenuPainter.shade)
+        painter.canvas.box(corner, SIMD2(4 * unit, height), color: MenuPainter.caution)
+        painter.canvas.text(tr("\(fighter.name): 이 임무에 불리한 기체", "\(fighter.name): a poor match for this mission"), at: corner + SIMD2(inset, 32 * unit),
+                            size: 15 * unit, color: MenuPainter.caution)
+        let next = painter.canvas.paragraph(drawback, at: corner + SIMD2(inset, 58 * unit), width: width - 2 * inset, size: size, color: MenuPainter.ink)
+        painter.canvas.text(tr("더 알맞은 기체: \(better)", "Better suited: \(better)"), at: SIMD2(corner.x + inset, next), size: size, color: MenuPainter.ink)
     }
 
     private func paintBriefing(_ painter: inout MenuPainter, top: Float, path: [String]) {
@@ -429,23 +471,23 @@ struct GameFlow {
         let width = size.x - 2 * margin - side - 40 * unit
         var y = painter.canvas.paragraph(mission.background, at: SIMD2(margin, top + 14 * unit), width: width, size: 15 * unit, color: MenuPainter.dim)
         y = painter.canvas.paragraph(mission.orders, at: SIMD2(margin, y + 14 * unit), width: width, size: 17 * unit, color: MenuPainter.ink)
-        painter.canvas.text("목표", at: SIMD2(margin, y + 18 * unit), size: 13 * unit, color: painter.accent)
+        painter.canvas.text(tr("목표", "Objective"), at: SIMD2(margin, y + 18 * unit), size: 13 * unit, color: painter.accent)
         y += 44 * unit
         for goal in mission.goals {
             painter.canvas.text(goal.text(in: mission), at: SIMD2(margin, y), size: 16 * unit, color: MenuPainter.ink)
             y += 26 * unit
         }
-        painter.canvas.text("출격 기체", at: SIMD2(margin, y + 14 * unit), size: 13 * unit, color: painter.accent)
+        painter.canvas.text(tr("출격 기체", "Your flight"), at: SIMD2(margin, y + 14 * unit), size: 13 * unit, color: painter.accent)
         let count = mission.flights.first?.count ?? 1
-        painter.canvas.text("\(fighter.name) \(count)대 · 난이도 \(logbook.settings.difficulty.title)", at: SIMD2(margin, y + 40 * unit), size: 16 * unit, color: MenuPainter.ink)
+        painter.canvas.text(tr("\(fighter.name) \(count)대", "\(count) \(fighter.name)") + " · " + tr("난이도", "Difficulty") + " " + logbook.settings.difficulty.title + (logbook.settings.isArcade ? " · " + arcadeWord : ""), at: SIMD2(margin, y + 40 * unit), size: 16 * unit, color: MenuPainter.ink)
         let notes = mission.historyNotes(flying: fighter)
         if !notes.isEmpty {
-            painter.canvas.paragraph("역사 메모: " + notes.joined(separator: " "), at: SIMD2(margin, y + 72 * unit), width: width,
+            painter.canvas.paragraph(tr("역사 메모: ", "Historical note: ") + notes.joined(separator: " "), at: SIMD2(margin, y + 72 * unit), width: width,
                                      size: 12.5 * unit, color: MenuPainter.dim)
         }
         painter.list(Self.briefingEntries.map { ($0.title, $0.note) }, focus: focus, at: SIMD2(margin, size.y - 200 * unit), width: 330 * unit)
         map?.paint(in: Area(size.x - margin - side, top, side, side), on: &painter)
-        painter.footer("↑  ↓  고르기      엔터  출격      esc  뒤로")
+        painter.footer(tr("↑  ↓  고르기      엔터  출격      esc  뒤로", "↑  ↓  choose      Enter  fly      esc  back"))
     }
 
     private func paintResult(_ painter: inout MenuPainter, top: Float) {
@@ -453,7 +495,9 @@ struct GameFlow {
         let unit = painter.unit, size = painter.canvas.size, margin = painter.margin
         painter.canvas.box(.zero, size, color: SIMD4(0, 0, 0, 0.35))
         let isFree = report.goals.isEmpty
-        painter.header(isFree ? report.landingTitle ?? (report.fate.isLoss ? report.fate.title : "비행 종료") : report.succeeded ? "임무 성공" : "임무 실패", path: [mission.title, fighter?.name ?? ""])
+        painter.header(isFree ? report.landingTitle ?? (report.fate.isLoss ? report.fate.title : tr("비행 종료", "Flight Over"))
+            : report.succeeded ? tr("임무 성공", "Mission Accomplished") : tr("임무 실패", "Mission Failed"),
+            path: [mission.title, fighter?.name ?? ""] + (logbook.settings.isArcade ? [arcadeWord] : []))
         painter.list(Self.resultEntries, focus: focus, at: SIMD2(margin, top), width: 330 * unit)
 
         let rows = resultRows(report)
@@ -465,7 +509,7 @@ struct GameFlow {
         for state in report.goals {
             let isDone = state.status == .done
             painter.canvas.text(state.goal.text(in: mission), at: SIMD2(x, y), size: 16 * unit, color: MenuPainter.ink)
-            painter.canvas.text(isDone ? "달성" : "실패", at: SIMD2(right, y), size: 16 * unit,
+            painter.canvas.text(isDone ? tr("달성", "Done") : tr("실패", "Failed"), at: SIMD2(right, y), size: 16 * unit,
                                 color: isDone ? MenuPainter.success : MenuPainter.failure, align: .right)
             y += 30 * unit
         }
@@ -478,51 +522,68 @@ struct GameFlow {
     }
 
     private func resultRows(_ report: SortieReport) -> [(String, String)] {
+        func aircraft(_ count: Int) -> String { tr("\(count)대", "\(count)") }
+        func rounds(_ count: Int) -> String { tr("\(count)발", "\(count)") }
         let accuracy = report.roundsFired > 0 ? String(format: "%.1f%%", 100 * Double(report.hits) / Double(report.roundsFired)) : "–"
-        let duration = ("비행 시간", String(format: "%d분 %02d초", Int(report.duration) / 60, Int(report.duration) % 60))
-        if report.goals.isEmpty, let landing = report.landing { return [("조종사", report.fate.title)] + landing.details + [duration] }
+        let duration = (tr("비행 시간", "Flight time"), String(format: tr("%d분 %02d초", "%d min %02d s"), Int(report.duration) / 60, Int(report.duration) % 60))
+        if report.goals.isEmpty, let landing = report.landing { return [(tr("조종사", "Pilot"), report.fate.title)] + landing.details + [duration] }
         let rows = [
-            ("조종사", report.fate.title), ("내가 격추한 적기", "\(report.victories)대"),
-            ("편대원이 격추한 적기", "\(report.flightVictories)대"), ("잃은 편대원", "\(report.wingmenLost)대"),
-            ("쏜 기총탄", "\(report.roundsFired)발"), ("명중률", accuracy), ("발사한 미사일", "\(report.missilesFired)발"), duration,
+            (tr("조종사", "Pilot"), report.fate.title), (tr("내가 격추한 적기", "Shot down by you"), aircraft(report.victories)),
+            (tr("편대원이 격추한 적기", "Shot down by wingmen"), aircraft(report.flightVictories)), (tr("잃은 편대원", "Wingmen lost"), aircraft(report.wingmenLost)),
+            (tr("쏜 기총탄", "Rounds fired"), rounds(report.roundsFired)), (tr("명중률", "Accuracy"), accuracy),
+            (tr("발사한 미사일", "Missiles fired"), rounds(report.missilesFired)), duration,
         ]
         return rows + (report.landing.map { Array($0.details.prefix(3)) } ?? [])
     }
 
     private func paintLogbook(_ painter: inout MenuPainter, top: Float) {
         let unit = painter.unit, size = painter.canvas.size, margin = painter.margin
-        painter.header("비행 기록", path: ["세 전쟁의 하늘"])
+        painter.header(tr("비행 기록", "Logbook"), path: [gameTitle])
         let sorties = logbook.entries.count
-        painter.canvas.text("출격 \(sorties)회     격추 \(logbook.victories)대     완수한 임무 \(logbook.completed.count) / \(Mission.all.count)",
+        painter.canvas.text(tr("출격 \(sorties)회     격추 \(logbook.victories)대     완수한 임무 \(logbook.completed.count) / \(Mission.all.count)",
+                               "Sorties \(sorties)     Shot down \(logbook.victories)     Missions completed \(logbook.completed.count) / \(Mission.all.count)"),
                             at: SIMD2(margin, top + 10 * unit), size: 18 * unit, color: MenuPainter.ink)
         var y = top + 56 * unit
         if sorties == 0 {
-            painter.canvas.text("아직 기록이 없습니다. 첫 임무를 마치면 여기에 남습니다.", at: SIMD2(margin, y), size: 15 * unit, color: MenuPainter.dim)
+            painter.canvas.text(tr("아직 기록이 없습니다. 첫 임무를 마치면 여기에 남습니다.", "Nothing here yet. Your first mission will be the first entry."), at: SIMD2(margin, y), size: 15 * unit, color: MenuPainter.dim)
         }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ko_KR")
-        formatter.dateFormat = "M월 d일 HH:mm"
+        formatter.locale = Locale(identifier: tr("ko_KR", "en_US"))
+        formatter.dateFormat = tr("M월 d일 HH:mm", "MMM d  HH:mm")
         let room = max(1, Int((size.y - y - 60 * unit) / (28 * unit)))
         for entry in logbook.entries.suffix(room).reversed() {
-            let title = Mission.all.first { $0.id == entry.missionID }?.title ?? "바로 교전"
-            let columns: [(String, Float, SIMD4<Float>)] = [
+            let title = Mission.all.first { $0.id == entry.missionID }?.title ?? tr("바로 교전", "Quick Fight")
+            var columns: [(String, Float, SIMD4<Float>)] = [
                 (formatter.string(from: entry.date), 0, MenuPainter.dim), (title, 170, MenuPainter.ink),
                 (Roster.aircraft(entry.aircraftID)?.spec.name ?? entry.aircraftID, 400, MenuPainter.ink),
-                ("격추 \(entry.victories)", 620, MenuPainter.ink),
-                (entry.succeeded ? "성공" : "실패", 720, entry.succeeded ? MenuPainter.success : MenuPainter.failure),
+                (tr("격추 \(entry.victories)", "Down \(entry.victories)"), 620, MenuPainter.ink),
+                (entry.succeeded ? tr("성공", "Success") : tr("실패", "Failed"), 720, entry.succeeded ? MenuPainter.success : MenuPainter.failure),
             ]
+            if entry.isArcade == true { columns.append((arcadeWord, 810, MenuPainter.dim)) }
             for (text, offset, color) in columns {
                 painter.canvas.text(text, at: SIMD2(margin + offset * unit, y), size: 14.5 * unit, color: color)
             }
             y += 28 * unit
         }
-        painter.footer("esc  뒤로")
+        painter.footer(tr("esc  뒤로", "esc  back"))
+    }
+
+    /// Whose measurements the country is made of. Their terms ask for these words.
+    private func paintMapCredits(_ painter: inout MenuPainter, top: Float) {
+        let unit = painter.unit, left = painter.margin + 500 * unit, width = painter.canvas.size.x - painter.margin - left
+        painter.panel(Area(left, top, width, painter.canvas.size.y - top - 70 * unit))
+        painter.canvas.text(MapCredits.title, at: SIMD2(left + 24 * unit, top + 38 * unit), size: 17 * unit, color: painter.accent)
+        var y = top + 66 * unit
+        for (index, paragraph) in ([MapCredits.summary] + MapCredits.notices).enumerated() {
+            y = painter.canvas.paragraph(paragraph, at: SIMD2(left + 24 * unit, y), width: width - 48 * unit, size: (index == 0 ? 14 : 12) * unit,
+                                         color: index == 0 ? MenuPainter.ink : MenuPainter.dim) + 10 * unit
+        }
     }
 
     private func paintControls(_ painter: inout MenuPainter, top: Float) {
         let unit = painter.unit, size = painter.canvas.size, margin = painter.margin
         painter.canvas.box(.zero, size, color: SIMD4(0, 0, 0, 0.6))
-        painter.header("조작법", path: ["세 전쟁의 하늘"])
+        painter.header(tr("조작법", "Controls"), path: [gameTitle])
         let width = (size.x - 2 * margin - 40 * unit) / 2
         for (column, groups) in ControlGuide.columns(pullIsUpArrow: logbook.settings.pullIsUpArrow).enumerated() {
             let x = margin + Float(column) * (width + 40 * unit)
@@ -538,19 +599,19 @@ struct GameFlow {
                 y += 16 * unit
             }
         }
-        painter.footer("esc  뒤로")
+        painter.footer(tr("esc  뒤로", "esc  back"))
     }
 }
 
 extension SortieReport.Fate {
     var title: String {
         switch self {
-        case .flying: return "무사 귀환"
-        case .bailedOut: return "탈출"
-        case .shotDown: return "격추됨"
-        case .crashed: return "추락"
-        case .landed: return "착륙"
-        case .forcedDown: return "불시착"
+        case .flying: return tr("무사 귀환", "Home safe")
+        case .bailedOut: return tr("탈출", "Bailed out")
+        case .shotDown: return tr("격추됨", "Shot down")
+        case .crashed: return tr("추락", "Crashed")
+        case .landed: return tr("착륙", "Landed")
+        case .forcedDown: return tr("불시착", "Forced landing")
         }
     }
 }

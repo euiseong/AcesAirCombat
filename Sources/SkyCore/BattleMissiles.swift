@@ -38,16 +38,20 @@ extension Battle {
         }
 
         let state = combatants[id].flight.state
-        let side = combatants[id].missilesLeft[index] % 2 == 0 ? -1.0 : 1.0
+        let isEndless = hasArcadeHelp(id)
+        let side = (isEndless ? combatants[id].missilesFired : combatants[id].missilesLeft[index]) % 2 == 0 ? -1.0 : 1.0
         let rail = Vec3(side * 0.2 * combatants[id].flight.spec.aero.span, -0.8, 0)
         missiles.append(Missile(
             position: state.position + state.attitude.act(rail), velocity: state.velocity,
             spec: spec, shooter: id, target: locks && fault != .seeker ? target : nil, fault: fault,
             launchSpeed: simd_length(state.velocity)))
-        combatants[id].missilesLeft[index] -= 1
+        combatants[id].missilesFired += 1
         combatants[id].launchDelay = MissileTuning.launchInterval
-        combatants[id].flight.storesMass = max(0, combatants[id].flight.storesMass - spec.launchMass)
-        combatants[id].flight.storesDragArea = max(0, combatants[id].flight.storesDragArea - spec.dragArea)
+        if !isEndless {
+            combatants[id].missilesLeft[index] -= 1
+            combatants[id].flight.storesMass = max(0, combatants[id].flight.storesMass - spec.launchMass)
+            combatants[id].flight.storesDragArea = max(0, combatants[id].flight.storesDragArea - spec.dragArea)
+        }
         events.append(.missileLaunched(shooter: id, target: target))
     }
 

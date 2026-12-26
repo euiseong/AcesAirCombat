@@ -5,8 +5,6 @@ import simd
 
 /// Every flight plan, the pilot that follows it, and what is drawn on the map.
 func routeChecks() {
-    let grounds = Theater.allCases.map { TheaterTerrain(theater: $0) }
-    func ground(_ theater: Theater) -> TheaterTerrain { grounds.first { $0.theater == theater }! }
     func fighters(_ theater: Theater, _ side: Side) -> [AircraftSpec] {
         Roster.fighters(era: theater.era, side: side).map(\.spec).filter { $0.theater == theater }
     }
@@ -14,24 +12,34 @@ func routeChecks() {
         Side.allCases.compactMap { fighters(theater, $0).first }.flatMap { [Mission.skirmish(for: $0), Mission.freeFlight(for: $0)] }
     }
 
-    for mission in Mission.all + quick {
+    // One region after the other: only a few are kept at a time.
+    for mission in (Mission.all + quick).sorted(by: { $0.region.rawValue < $1.region.rawValue }) {
+        let ground = MappedTerrain.of(mission.region)
         for start in [SortieStart.air, .runway, .approach] {
-            let faults = faults(in: mission.route(from: start, terrain: ground(mission.theater)), of: mission, from: start, over: ground(mission.theater))
-            check("route \(mission.id) \(mission.theater.rawValue) \(mission.side.rawValue) from \(start): sensible", faults.isEmpty, faults.joined(separator: "; "))
+            // The names of the points come in the language of the moment.
+            let faults = Language.allCases.flatMap { language in
+                Language.current = language
+                return faults(in: mission.route(from: start, terrain: ground), of: mission, from: start, over: ground)
+                    .map { "\($0) (\(language))" }
+            }
+            Language.current = .korean
+            check("route \(mission.id) \(mission.region.rawValue) \(mission.side.rawValue) from \(start): sensible", faults.isEmpty, faults.joined(separator: "; "))
         }
-        let drawn = places(on: mission.mapSymbols(on: ground(mission.theater)))
+        let drawn = places(on: mission.mapSymbols(on: ground))
         let hidden = mission.flights.filter { flight in
             if flight.side == mission.side, case .route = flight.duty { return false }
             return drawn.contains { simd_distance($0, SIMD2(flight.start.east, flight.start.south) * 1_000) < 300 }
         }
-        check("map \(mission.id) \(mission.theater.rawValue) \(mission.side.rawValue): nobody in the air is on it", hidden.isEmpty,
+        check("map \(mission.id) \(mission.region.rawValue) \(mission.side.rawValue): nobody in the air is on it", hidden.isEmpty,
               hidden.map(\.id).joined(separator: ", "))
     }
-    checkMapStandsStill(ground(.europe))
-    checkProgress(ground(.europe))
-    checkSwitches(ground(.europe))
-    flyLongestRoutes(ground, fighters)
-    checkRescues(grounds)
+    checkNames()
+    checkMapStandsStill()
+    checkProgress()
+    checkSwitches()
+    flyLongestRoutes(fighters)
+    checkPursuit()
+    checkRescues(Theater.allCases.map { MappedTerrain.of($0.home) })
 }
 
 private func places(on symbols: [MapSymbol]) -> [SIMD2<Double>] { symbols.flatMap(\.places).map { SIMD2($0.x, $0.z) } }
@@ -40,13 +48,14 @@ private func length(_ route: [RoutePoint]) -> Double {
     zip(route, route.dropFirst()).reduce(0) { $0 + hypot($1.0.position.x - $1.1.position.x, $1.0.position.z - $1.1.position.z) }
 }
 
-private func faults(in route: [RoutePoint], of mission: Mission, from start: SortieStart, over terrain: TheaterTerrain) -> [String] {
+private func faults(in route: [RoutePoint], of mission: Mission, from start: SortieStart, over terrain: MappedTerrain) -> [String] {
     var faults: [String] = []
     for point in route {
         if max(abs(point.position.x), abs(point.position.z)) > 95_000 { faults.append("\(point.name) is off the map") }
         let room = point.position.y - terrain.height(x: point.position.x, z: point.position.z)
         if point.kind != .takeOff, room < 390 { faults.append("\(point.name) is \(Int(room)) m above the ground") }
-        if point.name.isEmpty || point.name.count > 14 { faults.append("name \"\(point.name)\"") }
+        // Korean letters are twice as wide.
+        if point.name.isEmpty || point.name.count > (Language.current == .korean ? 14 : 28) { faults.append("name \"\(point.name)\"") }
     }
     if route.last?.kind != .home { faults.append("it does not end at home") }
     let kinds = route.map(\.kind), middle = kinds.filter { $0 == .objective || $0 == .turn }
@@ -70,9 +79,26 @@ private func faults(in route: [RoutePoint], of mission: Mission, from start: Sor
     return faults
 }
 
+/// Every place on the maps has a name of its own in both languages.
+private func checkNames() {
+    defer { Language.current = .korean }
+    var faults: [String] = []
+    for region in Region.allCases {
+        let ground = MappedTerrain.of(region)
+        for language in Language.allCases {
+            Language.current = language
+            let fields = ground.airfields.map(\.name), places = Landmark.all(in: ground).map(\.name)
+            faults += (fields + places).filter { $0.isEmpty || $0.hasHangul != (language == .korean) }.map { "\(region): \"\($0)\"" }
+            // An airfield may well be called after its town.
+            if Set(fields).count < fields.count || Set(places).count < places.count { faults.append("\(region): two places of one name") }
+        }
+    }
+    check("map: every place has its name, in both languages", faults.isEmpty, faults.joined(separator: ", "))
+}
+
 /// The map is the same sheet at the end of a fight as before it.
-private func checkMapStandsStill(_ terrain: TheaterTerrain) {
-    let mission = Mission.all.first { $0.id == "europe-us-1" }!, fighter = Roster.fighters(era: .ww2, side: .unitedStates)[0].spec
+private func checkMapStandsStill() {
+    let mission = Mission.all.first { $0.id == "europe-us-1" }!, terrain = MappedTerrain.of(mission.region), fighter = Roster.fighters(era: .ww2, side: .unitedStates)[0].spec
     var sortie = Sortie(mission, fighter: fighter, terrain: terrain, autopilot: true, seed: 5)
     let before = (places(on: mission.mapSymbols(on: terrain)), sortie.route.map(\.position))
     for _ in 0..<Int(20 / Sortie.tick) { sortie.step(player: PilotCommand()) }
@@ -83,8 +109,8 @@ private func checkMapStandsStill(_ terrain: TheaterTerrain) {
     check("map: no symbol stands where an aircraft is", !aircraft.contains { craft in after.contains { simd_distance($0, craft) < 100 } }, "\(aircraft.count) aircraft")
 }
 
-private func checkProgress(_ terrain: TheaterTerrain) {
-    let mission = Mission.all.first { $0.id == "europe-us-2" }!, fighter = Roster.fighters(era: .ww2, side: .unitedStates)[0].spec
+private func checkProgress() {
+    let mission = Mission.all.first { $0.id == "europe-us-2" }!, terrain = MappedTerrain.of(mission.region), fighter = Roster.fighters(era: .ww2, side: .unitedStates)[0].spec
     var sortie = Sortie(mission, fighter: fighter, terrain: terrain, seed: 5)
     for _ in 0..<60 { sortie.step(player: PilotCommand()) }
     check("progress: the assembly point is behind a flight that starts there", sortie.nextPoint == 1)
@@ -97,7 +123,7 @@ private func checkProgress(_ terrain: TheaterTerrain) {
     let intercept = Mission.all.first { $0.id == "europe-de-1" }!, interceptor = Roster.aircraft("bf109g")!.spec
     var isDecided = false, leadsHome = false, noticesHits = true
     for seed in 1...5 as ClosedRange<UInt64> where !isDecided {
-        var fight = Sortie(intercept, fighter: interceptor, terrain: terrain, autopilot: true, seed: seed)
+        var fight = Sortie(intercept, fighter: interceptor, terrain: MappedTerrain.of(intercept.region), autopilot: true, seed: seed)
         let watchful = Autopilot(for: fight.player)
         for _ in 0..<240 * 120 where !isDecided && fight.playerIsFlying {
             fight.step(player: PilotCommand())
@@ -112,8 +138,37 @@ private func checkProgress(_ terrain: TheaterTerrain) {
     check("autopilot: gives up after a hit, and only then", noticesHits)
 }
 
-private func checkSwitches(_ terrain: TheaterTerrain) {
-    let fighter = Roster.fighters(era: .ww2, side: .unitedStates)[0].spec
+/// Somebody who only follows the marker never circles over an empty place while the bombers fly on.
+private func checkPursuit() {
+    for (id, craft) in [("europe-de-1", "bf109g"), ("korea-op-2", "la11"), ("pacific-us-3", "f6f5")] {
+        let mission = Mission.all.first { $0.id == id }!, spec = Roster.aircraft(craft)!.spec, target = mission.flights.first { if case .route = $0.duty { return true } else { return false } }!
+        guard case .route(let path, let pace) = target.duty, let last = path.last?.position else { continue }
+        var sortie = Sortie(mission, fighter: spec, terrain: MappedTerrain.of(mission.region), seed: 3), autopilot = Autopilot(for: sortie.player)
+        var changes = 0, isEarly = true, isTold = true, staysOnThem = true
+        for _ in 0..<Int(300 / Sortie.tick) where sortie.playerIsFlying {
+            guard let aim = sortie.aim else { break }
+            var command = PilotCommand()
+            command.flight = autopilot.fly(sortie.player, to: aim.position, circles: sortie.circlesAim, in: sortie.battle, dt: Sortie.tick)
+            let next = sortie.nextPoint
+            sortie.step(player: command)
+            guard !sortie.report.goals.contains(where: { $0.status != .open }) else { break }
+            // Not on to the next place while they still fly.
+            if changes > 0, sortie.nextPoint != next { staysOnThem = false }
+            guard sortie.nextPoint == next, let now = sortie.aim, simd_distance(now.position, aim.position) > 1 else { continue }
+            changes += 1
+            if sortie.calls.isEmpty { isTold = false }
+            // The player gets there first, or it is the end of their way: a slow fighter that is behind cannot head them off.
+            func away(_ from: Vec3) -> Double { simd_length((now.position - from) * Vec3(1, 0, 1)) }
+            let leader = (sortie.groups[target.id] ?? []).map { sortie.battle.combatants[$0] }.filter { $0.status == .flying }.map { away($0.position) }.min() ?? .infinity
+            let mine = away(sortie.player.position) / (0.75 * Performance(spec: spec, altitude: sortie.player.position.y).maxLevelSpeed)
+            if mine > leader / pace + 5, away(last) > 1_000 { isEarly = false }
+        }
+        check("pursuit \(id): the marker goes after those who have passed", changes > 0 && isEarly && isTold && staysOnThem, "\(changes) times")
+    }
+}
+
+private func checkSwitches() {
+    let fighter = Roster.fighters(era: .ww2, side: .unitedStates)[0].spec, terrain = MappedTerrain.of(fighter.theater.home)
     let free = Sortie(.freeFlight(for: fighter), fighter: fighter, terrain: terrain, seed: 5)
     check("autopilot: can be switched on in free flight", Autopilot.objection(in: free) == nil && Autopilot.nearestEnemy(in: free) == .infinity)
 
@@ -148,19 +203,18 @@ private func checkSwitches(_ terrain: TheaterTerrain) {
 }
 
 /// From the home field round the longest route of each side, with the slowest and the fastest fighter it has.
-private func flyLongestRoutes(_ ground: (Theater) -> TheaterTerrain, _ fighters: (Theater, Side) -> [AircraftSpec]) {
+private func flyLongestRoutes(_ fighters: (Theater, Side) -> [AircraftSpec]) {
     struct Trip {
         let name: String
         let spec: AircraftSpec
         let home: Airfield
         let route: [RoutePoint]
-        let terrain: TheaterTerrain
+        let terrain: MappedTerrain
     }
     let trips = Theater.allCases.flatMap { theater in
         Side.allCases.flatMap { side -> [Trip] in
-            let terrain = ground(theater)
-            func way(_ mission: Mission) -> Double { length(mission.route(from: .runway, terrain: terrain)) }
-            let mission = Mission.available(theater: theater, side: side).max { way($0) < way($1) }!
+            let (mission, _) = Mission.available(theater: theater, side: side).map { ($0, length($0.route(from: .runway, terrain: MappedTerrain.of($0.region)))) }.max { $0.1 < $1.1 }!
+            let terrain = MappedTerrain.of(mission.region)
             let bySpeed = fighters(theater, side).sorted { topSpeed($0) < topSpeed($1) }
             return Set([bySpeed.first!.id, bySpeed.last!.id]).sorted().map { id in
                 Trip(name: "\(mission.id) \(id)", spec: bySpeed.first { $0.id == id }!, home: mission.homeBase(in: terrain)!,
@@ -209,7 +263,7 @@ private struct Plight {
     let hill: (slope: Double, over: Double, within: Double)?
 
     /// The aircraft at a random place where it is so.
-    func craft(_ spec: AircraftSpec, over terrain: TheaterTerrain, limiter: Bool, _ random: inout SeededRandom) -> Battle {
+    func craft(_ spec: AircraftSpec, over terrain: MappedTerrain, limiter: Bool, _ random: inout SeededRandom) -> Battle {
         var place = Vec3(), heading = 0.0, way = Vec3(), steepest = 0.0
         repeat {
             place = Vec3(.random(in: -80_000...80_000, using: &random), 0, .random(in: -80_000...80_000, using: &random))
@@ -235,13 +289,14 @@ private struct Plight {
         state.attitude = state.attitude * Quat(angle: .random(in: bank, using: &random).radians, axis: BodyAxis.forward)
         battle.combatants[0].flight.state = state
         battle.combatants[0].flight.stallLimiter = limiter
+        battle.combatants[0].flight.leadsStick = true
         return battle
     }
 }
 
 /// Switched on when there is hardly time left, it says no or it comes through. Those that it turned away are flown as well:
 /// nearly all of them have to be beyond help.
-private func checkRescues(_ grounds: [TheaterTerrain]) {
+private func checkRescues(_ grounds: [MappedTerrain]) {
     let count = 120
     let fighters = [Era.ww2, .korea, .vietnam].flatMap { era in Side.allCases.flatMap { Roster.fighters(era: era, side: $0).map(\.spec) } }
     var refusals = 0, inVain = 0

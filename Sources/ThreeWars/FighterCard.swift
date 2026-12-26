@@ -25,7 +25,8 @@ struct FighterFigures {
 }
 
 extension MenuPainter {
-    mutating func fighterCard(_ spec: AircraftSpec, rivals: [HistoricalAircraft], in area: Area) {
+    /// `hard`: the titles of the missions this fighter is a poor choice for.
+    mutating func fighterCard(_ spec: AircraftSpec, rivals: [HistoricalAircraft], hard: [String], in area: Area) {
         guard let figures = FighterFigures.all[spec.id] else { return }
         panel(area)
         let inset = 22 * unit
@@ -42,16 +43,19 @@ extension MenuPainter {
             return Float(value(figures) / best)
         }
         let rows: [(String, String, Float)] = [
-            ("최고 속도", String(format: "%.0f km/h (고도 %.0f m)", figures.topSpeed * 3.6, figures.bestAltitude), share(\.topSpeed)),
-            ("상승력", String(format: "분속 %.0f m", figures.climb * 60), share(\.climb)),
-            ("선회력", String(format: "한 바퀴 %.0f초", 360 / figures.turn), share(\.turn)),
+            (tr("최고 속도", "Top speed"), String(format: tr("%.0f km/h (고도 %.0f m)", "%.0f km/h (at %.0f m)"), figures.topSpeed * 3.6, figures.bestAltitude), share(\.topSpeed)),
+            (tr("상승력", "Climb"), String(format: tr("분속 %.0f m", "%.0f m/min"), figures.climb * 60), share(\.climb)),
+            (tr("선회력", "Turn"), String(format: tr("한 바퀴 %.0f초", "%.0f s full circle"), 360 / figures.turn), share(\.turn)),
         ]
         y += 14 * unit
         for (label, value, fraction) in rows {
             bar(label, value: value, fraction: fraction, at: SIMD2(x, y), width: width)
             y += 38 * unit
         }
-        canvas.text("무장", at: SIMD2(x, y), size: 13 * unit, color: Self.dim)
-        canvas.paragraph(spec.armament, at: SIMD2(x, y + 21 * unit), width: width, size: 13.5 * unit, color: Self.ink)
+        canvas.text(tr("무장", "Armament"), at: SIMD2(x, y), size: 13 * unit, color: Self.dim)
+        y = canvas.paragraph(spec.armament, at: SIMD2(x, y + 21 * unit), width: width, size: 13.5 * unit, color: Self.ink)
+        guard !hard.isEmpty else { return }
+        canvas.text(tr("이 기체로 불리한 임무", "A poor match for"), at: SIMD2(x, y + 8 * unit), size: 13 * unit, color: Self.caution)
+        canvas.paragraph(hard.joined(separator: ", "), at: SIMD2(x, y + 29 * unit), width: width, size: 13.5 * unit, color: Self.ink)
     }
 }

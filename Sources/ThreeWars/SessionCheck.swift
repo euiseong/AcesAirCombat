@@ -16,11 +16,20 @@ enum SessionCheck {
         let crafts = Theater.allCases.flatMap { theater in
             Side.allCases.flatMap { Roster.fighters(era: theater.era, side: $0) }.map(\.spec).filter { $0.theater == theater }
         }
-        check("take-off: who does what the line says gets away clean, \(crafts.count) fighters", crafts.flatMap { spec in [0.3, 0.8].compactMap { takeOffFault(spec, reaction: $0) } })
-        check("landing: who does what the line says comes down on the wheels and to a stop", crafts.compactMap { landingFault($0) })
+        let before = Language.current
+        defer { Language.current = before }
+        for language in Language.checked {
+            Language.current = language
+            check("\(language), take-off: who does what the line says gets away clean, \(crafts.count) fighters", crafts.flatMap { spec in [0.3, 0.8].compactMap { takeOffFault(spec, reaction: $0) } })
+            check("\(language), landing: who does what the line says comes down on the wheels and to a stop", crafts.compactMap { landingFault($0) })
+        }
         check("result: a crash after the first touch is no landing", crafts.compactMap { landingFault($0, spoils: true) })
         check("ejecting: E twice works at every pace of the game", [0, 1].flatMap(ejectFaults))
         check("letters: none is missing after any number of window sizes", letterFaults())
+        check("turn: the player hears why it goes no harder, but not again and again", turnHelpFaults())
+        check("settings: the language is kept, and older files are read", languageFaults())
+        check("arcade: the setting reaches the flight, and is kept", arcadeFaults())
+        check("logbook: flights from before the new name are still there", renamingFaults())
         print(isGood ? "\nALL CHECKS PASSED" : "\nPROBLEMS FOUND")
         return isGood
     }
@@ -68,17 +77,17 @@ enum SessionCheck {
             let me = player.session.sortie.player, gear = me.flight.undercarriage!, line = player.line
             if line.prefix(4) != order { (order, saidAt) = (String(line.prefix(4)), player.clock) }
             let isTime = player.clock - saidAt >= reaction, (pitch, bank, heading) = attitude(me)
-            if line.hasPrefix("W를") { player.hold(.w, true) } else if player.session.pilot.controls.throttle > 0.99 { player.hold(.w, false) }
-            if line.hasPrefix("Tab을") { player.tap(.tab, every: 1.5) }
+            if line.hasPrefix(tr("W를", "Hold W for")) { player.hold(.w, true) } else if player.session.pilot.controls.throttle > 0.99 { player.hold(.w, false) }
+            if line.hasPrefix(tr("Tab을", "Press Tab")) { player.tap(.tab, every: 1.5) }
             if gear.isOnGround {
                 if hasRaisedWheels { return "\(spec.id): sank back with its wheels up" }
                 let off = remainder(heading - end.heading, 2 * .pi).degrees + end.place(me.position).across * 0.1
                 player.hold(.a, off > 1)
                 player.hold(.d, off < -1)
                 player.hold(.up, false)
-                player.hold(.down, line.hasPrefix("기수를 드십시오") && pitch < 9)
+                player.hold(.down, line.hasPrefix(tr("기수를 드십시오", "Raise the nose")) && pitch < 9)
             } else {
-                let isLow = me.position.y < end.field.center.y + 40, wanted = line.hasPrefix("속도를") && !isLow ? 3.0 : 8
+                let isLow = me.position.y < end.field.center.y + 40, wanted = line.hasPrefix(tr("속도를", "Gain speed")) && !isLow ? 3.0 : 8
                 player.hold(.a, false)
                 player.hold(.d, false)
                 player.hold(.left, bank > 3)
@@ -86,8 +95,8 @@ enum SessionCheck {
                 player.hold(.down, pitch < wanted - 1)
                 player.hold(.up, pitch > wanted + 2)
             }
-            if line.hasPrefix("바퀴를 올리"), isTime { player.tap(.g, every: 3); hasRaisedWheels = true }
-            if line.hasPrefix("플랩을 올리"), isTime { player.tap(.f, every: 4) }
+            if line.hasPrefix(tr("바퀴를 올리", "Wheels up")), isTime { player.tap(.g, every: 3); hasRaisedWheels = true }
+            if line.hasPrefix(tr("플랩을 올리", "Flaps up")), isTime { player.tap(.f, every: 4) }
             if me.flight.state.flaps > 0.8 { return "\(spec.id): flaps fully down on the climb" }
             if me.flight.state.gear == 0, me.flight.state.flaps == 0 { return me.damage.structure < 1 ? "\(spec.id): damaged" : nil }
         }
@@ -104,10 +113,10 @@ enum SessionCheck {
             player.pass()
             guard player.session.sortie.playerIsFlying else { break }
             let me = player.session.sortie.player, gear = me.flight.undercarriage!, line = player.line
-            if let range = line.range(of: "권장 ") { advised = Double(line[range.upperBound...].prefix { $0.isNumber }) ?? advised }
-            if line.hasPrefix("바퀴를 내리") { player.tap(.g, every: 5) }
-            if line.hasPrefix("플랩을 내리") { player.tap(.f, every: 3) }
-            if line.contains("L 제동") { player.tap(.l, every: 5) }
+            if let range = line.range(of: tr("권장 ", "best ")) { advised = Double(line[range.upperBound...].prefix { $0.isNumber }) ?? advised }
+            if line.hasPrefix(tr("바퀴를 내리", "Wheels down")) { player.tap(.g, every: 5) }
+            if line.hasPrefix(tr("플랩을 내리", "Flaps down")) { player.tap(.f, every: 3) }
+            if line.contains(tr("L 제동", "L drag")) { player.tap(.l, every: 5) }
             let across = end.place(me.position).across, (_, bank, heading) = attitude(me)
             if spoils, gear.isOnGround, touchedAt == nil {
                 touchedAt = player.clock
@@ -130,14 +139,14 @@ enum SessionCheck {
                 continue
             }
             let v = me.velocity, track = remainder(atan2(v.x, -v.z) - end.heading, 2 * .pi).degrees
-            if line.hasPrefix("출력을 끝까지") {
+            if line.hasPrefix(tr("출력을 끝까지", "Power off")) {
                 let height = me.position.y - end.field.center.y - gear.plan.standingHeight
                 player.hold(.w, false)
                 player.hold(.s, true)
                 player.hold(.up, false)
                 player.hold(.down, -v.y > max(0.8, 0.25 * height))
             } else {
-                let wanted = line.contains("높음") ? -5.0 : line.contains("낮음") ? -1.5 : -3.4
+                let wanted = line.contains(tr("높음", "Too high")) ? -5.0 : line.contains(tr("낮음", "Too low")) ? -1.5 : -3.4
                 let ahead = atan2(v.y, hypot(v.x, v.z)).degrees + me.flight.state.rates.x.degrees * 0.9
                 let speed = me.flight.readout.indicatedAirspeed * 3.6
                 player.hold(.down, ahead < wanted - 0.7)
@@ -173,13 +182,123 @@ enum SessionCheck {
         }
     }
 
+    /// Pulls the stick all the way for a minute, slow and high, and fast and low.
+    private static func turnHelpFaults() -> [String] {
+        var faults: [String] = []
+        for (id, altitude, speed, wanted) in [("p51d", 7_500.0, 140.0, TurnHelp.Reason.tooSlow), ("f4e", 6_000, 190, .tooSlow), ("bf109g", 1_500, 215, .tooFast), ("p51d", 1_000, 150, nil)] {
+            let spec = Roster.aircraft(id)!.spec, mission = Mission.freeFlight(for: spec)
+            var flight = FlightModel(spec: spec, position: Vec3(0, altitude, 0), heading: 0, speed: speed), input = ControlInput()
+            flight.leadsStick = true
+            flight.state.power = 1
+            input.throttle = 1
+            input.pitch = 1
+            for _ in 0..<150 { flight.step(input, dt: 1.0 / 120) }
+            let reason = TurnHelp.reason(flight, input)
+            if reason != wanted { faults.append("\(id) at \(Int(speed * 3.6)) km/h: \(reason.map { "\($0)" } ?? "nothing")") }
+            // The whole way, with the sortie and its clock.
+            var help = TurnHelp(), sortie = Sortie(mission, fighter: spec, terrain: Countries.terrain(mission.region), seed: 1), words = 0
+            var command = PilotCommand()
+            command.flight = input
+            for _ in 0..<(90 * 120) {
+                sortie.step(player: command)
+                if help.update(sortie, controls: input, dt: 1.0 / 120) != nil { words += 1 }
+            }
+            if words > TurnHelp.most * TurnHelp.Reason.allCases.count { faults.append("\(id) hears it \(words) times") }
+        }
+        for reason in TurnHelp.Reason.allCases {
+            for hasBoost in [true, false] {
+                let line = reason.words(hasBoost: hasBoost), width = Typesetter.width(line, size: 14.5)
+                if width > 390 { faults.append("\"\(line)\" is \(Int(width)) wide") }
+            }
+        }
+        return faults
+    }
+
+    private static func languageFaults() -> [String] {
+        var faults: [String] = []
+        for language in [nil] + Language.allCases {
+            var settings = Settings()
+            settings.language = language
+            guard let data = try? JSONEncoder().encode(settings), let back = try? JSONDecoder().decode(Settings.self, from: data) else { return ["cannot be saved"] }
+            if back != settings { faults.append("\(language?.rawValue ?? "none") comes back as \(back.language?.rawValue ?? "none")") }
+        }
+        // As the version before wrote it, and as a later one might.
+        for (text, difficulty) in [(#"{"difficulty":"hard","effectsVolume":0.3}"#, Difficulty.hard), (#"{"difficulty":"hard","language":"latin"}"#, .hard)] {
+            let read = try? JSONDecoder().decode(Settings.self, from: Data(text.utf8))
+            if read?.difficulty != difficulty || read?.language != nil { faults.append("\(text) is not read") }
+        }
+        let tags: [([String], Language)] = [(["ko-KR", "en-US"], .korean), (["en-KR", "ko-KR"], .english), (["ja-JP", "ko-KR"], .korean), (["de-DE"], .english), ([], .english)]
+        for (list, language) in tags where Language.first(of: list) != language { faults.append("a system in \(list) gives \(Language.first(of: list))") }
+        return faults
+    }
+
+    private static func arcadeFaults() -> [String] {
+        var faults: [String] = []
+        for id in ["p51d", "f4e"] {
+            guard let spec = Roster.aircraft(id)?.spec else { return ["no \(id)"] }
+            for isArcade in [false, true] {
+                var settings = Settings()
+                settings.isArcade = isArcade
+                var player = Player(FlightSession(.freeFlight(for: spec), fighter: spec, settings: settings, start: .air, seed: 3))
+                let before = player.session.sortie.player
+                player.hold(.space, true)
+                for _ in 0..<120 { player.pass() }
+                player.hold(.space, false)
+                let me = player.session.sortie.player, isFull = me.roundsLeft == before.roundsLeft && me.flight.state.fuel == before.flight.state.fuel
+                if me.roundsFired.reduce(0, +) == 0 { faults.append("\(id) does not fire") }
+                if isFull != isArcade { faults.append("\(id) \(isArcade ? "uses up" : "keeps") what it carries") }
+                guard let data = try? JSONEncoder().encode(settings), let back = try? JSONDecoder().decode(Settings.self, from: data), back == settings else {
+                    faults.append("the setting is lost")
+                    continue
+                }
+            }
+        }
+        // A flight written down before there was this mode.
+        let old = #"{"date":0,"missionID":"skirmish","aircraftID":"p51d","succeeded":true,"survived":true,"victories":1}"#
+        if let entry = try? JSONDecoder().decode(Logbook.Entry.self, from: Data(old.utf8)) {
+            if entry.isArcade != nil { faults.append("an old flight counts as arcade") }
+        } else {
+            faults.append("an old flight cannot be read")
+        }
+        return faults
+    }
+
+    /// In a folder of its own, never where the player's logbook is.
+    private static func renamingFaults() -> [String] {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "logbook-check-\(ProcessInfo.processInfo.processIdentifier)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = folder.appending(path: "old/logbook.json"), new = folder.appending(path: "new/logbook.json")
+        func entry(_ id: String) -> Logbook.Entry { .init(date: Date(timeIntervalSince1970: 0), missionID: id, aircraftID: "p51d", succeeded: true, survived: true, victories: 1) }
+        var faults: [String] = [], book = Logbook()
+        if !Logbook.ofPlayer(at: new, before: old).entries.isEmpty { faults.append("a new player has flown already") }
+        book.entries = [entry("europe-us-1")]
+        book.save(to: old)
+        let before = try? Data(contentsOf: old)
+        var moved = Logbook.ofPlayer(at: new, before: old)
+        if moved.entries.map(\.missionID) != ["europe-us-1"] { faults.append("the old flights are lost") }
+        moved.entries.append(entry("europe-us-2"))
+        moved.save(to: new)
+        if Logbook.ofPlayer(at: new, before: old).entries.count != 2 { faults.append("the new file is not read") }
+        if before == nil || (try? Data(contentsOf: old)) != before { faults.append("the old file has been touched") }
+        // A damaged old file stays where it is, and the game starts all the same.
+        try? FileManager.default.removeItem(at: new)
+        try? Data("?".utf8).write(to: old)
+        if !Logbook.ofPlayer(at: new, before: old).entries.isEmpty || !FileManager.default.fileExists(atPath: old.path) { faults.append("a damaged old file is not left alone") }
+        return faults
+    }
+
     /// Draws a page in many sizes, as when the corner of the window is dragged, and looks for gaps in the last one.
     private static func letterFaults() -> [String] {
         guard let device = MTLCreateSystemDefaultDevice(), let atlas = try? GlyphAtlas(device: device), let fresh = try? GlyphAtlas(device: device) else { return ["no GPU"] }
-        let words = Mission.all.flatMap { [$0.title, $0.orders] }
+        let words = Language.allCases.flatMap { language in
+            Language.current = language
+            return Mission.all.flatMap { [$0.title, $0.orders] }
+        }
         var faults: [String] = [], refills = 0
         for size in stride(from: Float(12), to: 30, by: 0.05) {
-            for word in words { _ = atlas.layout(word, size: size) }
+            for word in words where atlas.layout(word, size: size).glyphs.contains(where: { $0.uvMin.x <= 0 }) {
+                faults.append("a letter of \(word.prefix(8)) at \(size) lies at the edge of the sheet")
+            }
             guard atlas.isFull else { continue }
             atlas.startOver()
             refills += 1

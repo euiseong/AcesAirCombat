@@ -14,7 +14,7 @@ private let usesFullFlaps: Set<String> = ["f6f5", "f4u1d"]
 
 /// Standing, taking off and landing.
 func groundChecks() {
-    let terrains = Dictionary(uniqueKeysWithValues: Theater.allCases.map { ($0, TheaterTerrain(theater: $0)) })
+    let terrains = Dictionary(uniqueKeysWithValues: Theater.allCases.map { ($0, MappedTerrain.of($0.home)) })
     let fighters = Roster.all.map(\.spec).filter { GearPlan.plan(for: $0.id) != nil }
     check("ground: every fighter has wheels", fighters.count == 20, "\(fighters.count)")
     for spec in fighters {
@@ -37,9 +37,9 @@ private func checkMission() {
         return check("mission from the runway: exists", false)
     }
     // The computer does not win every fight, so it may try again.
-    let terrain = TheaterTerrain(theater: mission.theater)
+    let terrain = MappedTerrain.of(mission.region)
     var flight = RunwayLab.fly(mission, spec, on: terrain, seed: 1)
-    for seed in 2...8 where !flight.sortie.isComplete { flight = RunwayLab.fly(mission, spec, on: terrain, seed: UInt64(seed)) }
+    for seed in 2...8 where !(flight.sortie.isComplete && flight.sortie.report.succeeded) { flight = RunwayLab.fly(mission, spec, on: terrain, seed: UInt64(seed)) }
     let report = flight.sortie.report
     check("mission from the runway: the others join on the way", flight.openedAt > 30 && flight.isTidy && flight.nearest > 5_000 && flight.sortie.wingmen.count > 0,
           String(format: "after %.0f s, opponents %.0f km away", flight.openedAt, flight.nearest / 1_000))
@@ -56,7 +56,7 @@ private func checkMission() {
 private func checkPractice() {
     for id in ["bf109g", "f86f", "f105d"] {
         guard let spec = Roster.aircraft(id)?.spec else { continue }
-        var sortie = Sortie(.freeFlight(for: spec), fighter: spec, terrain: TheaterTerrain(theater: spec.theater), start: .approach, seed: 1)
+        var sortie = Sortie(.freeFlight(for: spec), fighter: spec, terrain: MappedTerrain.of(spec.theater.home), start: .approach, seed: 1)
         guard var pilot = SortiePilot(sortie), let end = sortie.mission.approachEnd(in: sortie.battle.terrain) else {
             check("\(id), approach: exists", false)
             continue
@@ -107,7 +107,7 @@ private func checkField(_ trial: FieldTrial) {
 }
 
 /// The same with keys, which only know all or nothing, and the help of the easier levels.
-private func checkKeys(_ spec: AircraftSpec, _ terrain: TheaterTerrain) {
+private func checkKeys(_ spec: AircraftSpec, _ terrain: MappedTerrain) {
     var trial = FieldTrial(spec, terrain: terrain, helps: true)
     trial.usesKeys = true
     let off = trial.takeOff(flaps: usesFullFlaps.contains(spec.id) ? 1 : 0.5), on = trial.land()
@@ -160,7 +160,7 @@ private func checkMishaps(_ trial: FieldTrial) {
 }
 
 /// The first place, going outward from the middle, with the same kind of level ground for a kilometre northward.
-private func place(on terrain: TheaterTerrain, where isWanted: (Surface) -> Bool) -> Vec3? {
+private func place(on terrain: MappedTerrain, where isWanted: (Surface) -> Bool) -> Vec3? {
     for ring in 1..<60 {
         for corner in 0..<(8 * ring) {
             let angle = Double(corner) / Double(8 * ring) * 2 * .pi, radius = Double(ring) * 700

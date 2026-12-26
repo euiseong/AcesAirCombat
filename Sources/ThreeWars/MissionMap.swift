@@ -32,11 +32,11 @@ struct MissionMap {
             chart.plannedRoute(([flight.start] + route).map { view.place(SIMD2($0.east, $0.south) * 1_000) }, color: view.ink.foe, on: &painter.canvas)
         }
         chart.friendlyRoutes(symbols, on: &painter.canvas)
-        chart.route(route, next: nil, on: &painter.canvas)
+        chart.route(route, next: nil, among: symbols, on: &painter.canvas)
         chart.sites(symbols, on: &painter.canvas)
         for flight in mission.flights where flight.id != "lead" {
             let type = flight.aircraft.flatMap { Roster.aircraft($0)?.spec.name } ?? flight.callsign
-            chart.flight("\(type) ×\(flight.count)" + (flight.arrival > 0 ? " (나중에)" : ""), at: SIMD2(flight.start.east, flight.start.south) * 1_000,
+            chart.flight("\(type) ×\(flight.count)" + (flight.arrival > 0 ? tr(" (나중에)", " (later)") : ""), at: SIMD2(flight.start.east, flight.start.south) * 1_000,
                          heading: flight.heading.radians, isFriend: flight.side == mission.side, on: &painter.canvas)
         }
         chart.places(symbols, on: &painter.canvas)

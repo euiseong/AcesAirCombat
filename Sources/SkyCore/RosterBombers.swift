@@ -2,6 +2,8 @@ import Foundation
 
 public extension Roster {
     /// Flown by the computer only. Propeller size is one disc with the area of all of them.
+    /// How badly their gunners aim is set so that about as many fighters are lost to each bomber as were in the records:
+    /// in October 1943 some 0.6 for each B-17, over Korea fewer than one for each B-29, over Hanoi two in the whole campaign.
     static let bombers: [HistoricalAircraft] = [b17g, g4m, b29, b52d].map { $0.calibrated() }
 }
 
@@ -29,12 +31,12 @@ private let b17g = Figures(
     )),
     guns: [],
     turrets: [
-        turret(.browningM2(count: 2, rounds: 365), at: Vec3(0, -1.0, -9.5), facing: ahead, halfAngle: 70),
-        turret(.browningM2(count: 2, rounds: 375), at: Vec3(0, 1.4, -5.5), facing: above, halfAngle: 88),
-        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, -1.5, 1.5), facing: below, halfAngle: 88),
-        turret(.browningM2(count: 1, rounds: 600), at: Vec3(-1.1, 0.2, 3.5), facing: leftward, halfAngle: 55, aimError: 50),
-        turret(.browningM2(count: 1, rounds: 600), at: Vec3(1.1, 0.2, 3.5), facing: rightward, halfAngle: 55, aimError: 50),
-        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, 0.3, 11.5), facing: astern, halfAngle: 45),
+        turret(.browningM2(count: 2, rounds: 365), at: Vec3(0, -1.0, -9.5), facing: ahead, halfAngle: 70, aimError: 54),
+        turret(.browningM2(count: 2, rounds: 375), at: Vec3(0, 1.4, -5.5), facing: above, halfAngle: 88, aimError: 54),
+        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, -1.5, 1.5), facing: below, halfAngle: 88, aimError: 54),
+        turret(.browningM2(count: 1, rounds: 600), at: Vec3(-1.1, 0.2, 3.5), facing: leftward, halfAngle: 55, aimError: 66),
+        turret(.browningM2(count: 1, rounds: 600), at: Vec3(1.1, 0.2, 3.5), facing: rightward, halfAngle: 55, aimError: 66),
+        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, 0.3, 11.5), facing: astern, halfAngle: 45, aimError: 54),
     ],
     topSpeed: 132, topSpeedAltitude: 7_620,
     published: [.speed(100, at: 0, within: 0.08)]
@@ -74,13 +76,13 @@ private let b29 = Figures(
         emergencyLimit: 0, propDiameter: 10.1, propEfficiency: 0.80
     )),
     guns: [],
-    // Remote sights that worked out the lead made these the best-aimed guns of their day.
+    // Remote sights that worked out the lead made these the best-aimed guns of their day, but against jets that was little.
     turrets: [
-        turret(.browningM2(count: 4, rounds: 500), at: Vec3(0, 1.5, -9.0), facing: above, halfAngle: 88, aimError: 14),
-        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, -1.5, -8.0), facing: below, halfAngle: 88, aimError: 14),
-        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, 1.5, 6.0), facing: above, halfAngle: 88, aimError: 14),
-        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, -1.5, 7.0), facing: below, halfAngle: 88, aimError: 14),
-        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, 0.3, 15.5), facing: astern, halfAngle: 40, aimError: 14),
+        turret(.browningM2(count: 4, rounds: 500), at: Vec3(0, 1.5, -9.0), facing: above, halfAngle: 88, aimError: 30),
+        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, -1.5, -8.0), facing: below, halfAngle: 88, aimError: 30),
+        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, 1.5, 6.0), facing: above, halfAngle: 88, aimError: 30),
+        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, -1.5, 7.0), facing: below, halfAngle: 88, aimError: 30),
+        turret(.browningM2(count: 2, rounds: 500), at: Vec3(0, 0.3, 15.5), facing: astern, halfAngle: 40, aimError: 30),
     ],
     topSpeed: 170.3, topSpeedAltitude: 7_620,
     published: []
@@ -94,7 +96,7 @@ private let b52d = Figures(
     rollRate: Curve([(0, 0), (120, 12), (250, 16)]), pitchFrequency: 0.9, airbrakeDrag: 0.03,
     engine: .axialJet(373_600, densityExponent: 0.80, spoolTime: 10),
     guns: [],
-    turrets: [turret(.browningM3(count: 4, rounds: 600), at: Vec3(0, 0.5, 25.0), facing: astern, halfAngle: 45, aimError: 11)],
+    turrets: [turret(.browningM3(count: 4, rounds: 600), at: Vec3(0, 0.5, 25.0), facing: astern, halfAngle: 45, aimError: 45)],
     topSpeed: 285, topSpeedAltitude: 6_096,
     published: []
 )

@@ -232,9 +232,9 @@ private func checkStiffAilerons() {
 
 /// Low among the real mountains of the game: alone on an order, as a bomber, and in duels.
 private func checkMountains() {
-    let grounds = Dictionary(uniqueKeysWithValues: Theater.allCases.map { ($0, TheaterTerrain(theater: $0)) })
+    let grounds = Dictionary(uniqueKeysWithValues: Theater.allCases.map { ($0, MappedTerrain.of($0.home)) })
     /// 300 m above the highest ground within 3 km, in the most broken country out of twelve places.
-    @Sendable func start(_ terrain: TheaterTerrain, _ random: inout SeededRandom) -> Vec3 {
+    @Sendable func start(_ terrain: MappedTerrain, _ random: inout SeededRandom) -> Vec3 {
         var best = Vec3.zero, relief = -1.0
         for _ in 0..<12 {
             let place = Vec3(.random(in: -45_000...45_000, using: &random), 0, .random(in: -45_000...45_000, using: &random))

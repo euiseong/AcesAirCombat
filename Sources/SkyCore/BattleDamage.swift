@@ -134,7 +134,7 @@ extension Battle {
         overstress(&damage, id, dt: dt)
         burn(&damage, id, dt: dt)
         if damage.fuelLeak > 0 {
-            combatants[id].flight.state.fuel = max(0, combatants[id].flight.state.fuel - damage.fuelLeak * dt)
+            if combatants[id].flight.burnsFuel { combatants[id].flight.state.fuel = max(0, combatants[id].flight.state.fuel - damage.fuelLeak * dt) }
             damage.fuelLeak *= 1 - dt / 60   // self-sealing tanks slowly close
         }
         damage.limit()

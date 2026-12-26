@@ -26,6 +26,7 @@ struct MenuPainter {
     static let shade = SIMD4<Float>(0.008, 0.012, 0.018, 0.88)
     static let success = SIMD4<Float>(0.42, 0.80, 0.45, 1)
     static let failure = SIMD4<Float>(1.0, 0.33, 0.22, 1)
+    static let caution = SIMD4<Float>(0.98, 0.80, 0.32, 1)
 
     static func accent(_ era: Era?) -> SIMD4<Float> {
         switch era {
@@ -78,7 +79,7 @@ struct MenuPainter {
     /// A vertical list. Returns the y just below it.
     @discardableResult
     mutating func list(
-        _ entries: [(title: String, note: String)], focus: Int, at origin: SIMD2<Float>, width: Float, marks: Set<Int> = []
+        _ entries: [(title: String, note: String)], focus: Int, at origin: SIMD2<Float>, width: Float, marks: Set<Int> = [], warnings: Set<Int> = []
     ) -> Float {
         var y = origin.y
         for (index, entry) in entries.enumerated() {
@@ -96,7 +97,10 @@ struct MenuPainter {
                 canvas.text(entry.note, at: SIMD2(origin.x + 18 * unit, y + 50 * unit), size: 12.5 * unit, color: Self.dim)
             }
             if marks.contains(index) {
-                canvas.text("완수", at: SIMD2(origin.x + width - 14 * unit, y + 28 * unit), size: 13 * unit, color: Self.success, align: .right)
+                canvas.text(tr("완수", "Done"), at: SIMD2(origin.x + width - 14 * unit, y + 28 * unit), size: 13 * unit, color: Self.success, align: .right)
+            }
+            if warnings.contains(index) {
+                canvas.text(tr("불리한 기체", "Poor match"), at: SIMD2(origin.x + width - 14 * unit, y + 50 * unit), size: 12.5 * unit, color: Self.caution, align: .right)
             }
             y += height + 6 * unit
         }
@@ -120,7 +124,9 @@ struct MenuPainter {
             }
             canvas.box(area.origin, SIMD2(width, focused ? 4 : 2), color: entry.color * SIMD4(1, 1, 1, focused ? 1 : 0.5))
             let x = area.origin.x + 24 * unit
-            canvas.text(entry.heading, at: SIMD2(x, top + 74 * unit), size: 34 * unit, color: entry.color * SIMD4(1, 1, 1, focused ? 1 : 0.7))
+            // A long one is written smaller.
+            let room = width - 48 * unit, wide = Typesetter.width(entry.heading, size: 34 * unit)
+            canvas.text(entry.heading, at: SIMD2(x, top + 74 * unit), size: 34 * unit * min(1, room / wide), color: entry.color * SIMD4(1, 1, 1, focused ? 1 : 0.7))
             let next = canvas.paragraph(entry.title, at: SIMD2(x, top + 116 * unit), width: width - 48 * unit, size: 19 * unit, color: Self.ink)
             canvas.paragraph(entry.note, at: SIMD2(x, next + 10 * unit), width: width - 48 * unit, size: 14.5 * unit, color: Self.dim)
         }

@@ -11,28 +11,28 @@ public struct Autopilot: Sendable {
         /// Said when the player asks for it in vain.
         public var refusal: String {
             switch self {
-            case .noRoute: return "자동 조종 불가: 경유점이 없습니다"
-            case .tooLow: return "자동 조종 불가: 땅에서 100m 위로 올라가십시오"
-            case .tooSteep: return "자동 조종 불가: 너무 가파르게 내려가고 있습니다"
-            case .hillsAhead: return "자동 조종 불가: 앞의 산이 너무 가깝습니다"
-            case .gearDown: return "자동 조종 불가: 착륙장치를 올리십시오"
-            case .engineOut: return "자동 조종 불가: 엔진이 멈췄습니다"
-            case .fire: return "자동 조종 불가: 불이 났습니다"
-            case .enemyNear: return "자동 조종 불가: 적기가 가깝습니다"
-            case .missile, .hit: return "자동 조종 불가: 공격받고 있습니다"
+            case .noRoute: return tr("자동 조종 불가: 경유점이 없습니다", "No autopilot: there is no waypoint")
+            case .tooLow: return tr("자동 조종 불가: 땅에서 100m 위로 올라가십시오", "No autopilot: climb 100 m above the ground")
+            case .tooSteep: return tr("자동 조종 불가: 너무 가파르게 내려가고 있습니다", "No autopilot: you are diving too steeply")
+            case .hillsAhead: return tr("자동 조종 불가: 앞의 산이 너무 가깝습니다", "No autopilot: the hills ahead are too close")
+            case .gearDown: return tr("자동 조종 불가: 착륙장치를 올리십시오", "No autopilot: raise the landing gear")
+            case .engineOut: return tr("자동 조종 불가: 엔진이 멈췄습니다", "No autopilot: the engine is out")
+            case .fire: return tr("자동 조종 불가: 불이 났습니다", "No autopilot: you are on fire")
+            case .enemyNear: return tr("자동 조종 불가: 적기가 가깝습니다", "No autopilot: the enemy is close")
+            case .missile, .hit: return tr("자동 조종 불가: 공격받고 있습니다", "No autopilot: you are under attack")
             }
         }
 
         /// Said when it gives the aircraft back.
         public var farewell: String {
             switch self {
-            case .noRoute, .tooLow, .tooSteep, .hillsAhead: return "자동 조종 해제"
-            case .gearDown: return "착륙장치가 내려와 자동 조종 해제"
-            case .engineOut: return "엔진 정지! 자동 조종 해제"
-            case .fire: return "화재! 자동 조종 해제"
-            case .enemyNear: return "적기 접근! 자동 조종 해제"
-            case .missile: return "미사일 접근! 자동 조종 해제"
-            case .hit: return "피격! 자동 조종 해제"
+            case .noRoute, .tooLow, .tooSteep, .hillsAhead: return tr("자동 조종 해제", "Autopilot off")
+            case .gearDown: return tr("착륙장치가 내려와 자동 조종 해제", "Gear is down: autopilot off")
+            case .engineOut: return tr("엔진 정지! 자동 조종 해제", "Engine out! Autopilot off")
+            case .fire: return tr("화재! 자동 조종 해제", "Fire! Autopilot off")
+            case .enemyNear: return tr("적기 접근! 자동 조종 해제", "Enemy close! Autopilot off")
+            case .missile: return tr("미사일 접근! 자동 조종 해제", "Missile! Autopilot off")
+            case .hit: return tr("피격! 자동 조종 해제", "Hit! Autopilot off")
             }
         }
     }
@@ -118,8 +118,9 @@ public struct Autopilot: Sendable {
         return objection == .tooLow ? nil : objection
     }
 
-    /// Stick, rudder and throttle that take the aircraft to a point, or round it.
-    public mutating func fly(_ craft: Combatant, to point: Vec3, circles: Bool, in battle: Battle, dt: Double) -> ControlInput {
+    /// Stick, rudder and throttle that take the aircraft to a point, or round it. One that moves is followed, at its own
+    /// speed if this aircraft can fly so slowly, and round about it otherwise.
+    public mutating func fly(_ craft: Combatant, to point: Vec3, moving: Vec3 = .zero, circles: Bool, in battle: Battle, dt: Double) -> ControlInput {
         let me = OwnShip(craft.flight), terrain = battle.terrain
         if tick % 12 == 0 {
             ground.look(me, spec: craft.spec, terrain: terrain, time: battle.time, margin: 100)
@@ -128,20 +129,29 @@ public struct Autopilot: Sendable {
         }
         tick += 1
 
-        let goal = watch.escape?.goal(me) ?? follow(me, to: point, circles: circles)
+        let goal = watch.escape?.goal(me) ?? follow(me, to: point, moving: moving, circles: circles)
         return hands.move(toward: me.controls(for: goal), lag: 0.15, dt: dt)
     }
 
-    private func follow(_ me: OwnShip, to point: Vec3, circles: Bool) -> FlightGoal {
+    private func follow(_ me: OwnShip, to point: Vec3, moving: Vec3, circles: Bool) -> FlightGoal {
         let height = me.position.y
         let climb = climbSpeed(height), cruise = cruiseSpeed(height), loiter = max(0.7 * cruise, 1.6 * me.stallSpeed)
+        if let course = moving.horizontal, simd_length(moving) > min(1.7 * me.stallSpeed, loiter) {
+            // Beside them: towards a place ahead of them, faster the further behind.
+            let behind = simd_dot((point - me.position) * Vec3(1, 0, 1), course), ahead = point + moving * 15
+            let wanted = (simd_length(moving) + behind / 25).clamped(1.5 * me.stallSpeed, max(cruise, simd_length(moving) + 30))
+            return me.navigate(to: ahead, over: ground, speed: wanted, maxBank: Self.maxBank,
+                               climbLimit: point.y > height ? (0.9 * me.steadyClimb + 0.25 * (me.speed / climb - 1)).clamped(0.3.radians, 16.0.radians) : Self.descent)
+        }
         let away = (point - me.position) * Vec3(1, 0, 1), distance = simd_length(away)
-        let radius = 1.3 * loiter * loiter / (standardGravity * tan(Self.maxBank))
+        // Slowly round a place, but not while there is still height to gain: at that speed it would take half an hour.
+        let circling = point.y - height > 300 ? max(climb, loiter) : loiter
+        let radius = 1.3 * circling * circling / (standardGravity * tan(Self.maxBank))
 
         let slope = max(atan2(point.y - height, max(distance, 20 * me.speed)), slopeOverHills)
         var direction = away.horizontal ?? me.heading
         var wanted = lerp(cruise, climb, smoothstep(slope, edge0: 0.5.radians, edge1: 3.0.radians))
-        if circles, distance < 4 * radius { wanted = min(wanted, loiter) }
+        if circles, distance < 4 * radius { wanted = min(wanted, circling) }
         if circles, distance < 2 * radius {
             // Round the point, bending in or out to keep the distance.
             let right = Bearing.right(of: direction)

@@ -126,9 +126,9 @@ extension Battle {
             position: battery.position + direction * 6, velocity: direction * 60,
             spec: spec, shooter: Self.groundFire, target: random.nextFraction() < spec.reliability ? target : nil
         )
-        // Jamming, clutter and rough control: over the war it took dozens of missiles to bring down one aircraft.
+        // Jamming, clutter and rough control: over the war it took dozens of missiles to bring down one aircraft. `CoreCheck sam`
         let a = random.nextNormalPair(), b = random.nextNormalPair()
-        missile.trackingError = 110 * Vec3(a.0, a.1, b.0)
+        missile.trackingError = 300 * Vec3(a.0, a.1, b.0)
         missiles.append(missile)
         events.append(.missileLaunched(shooter: Self.groundFire, target: target))
         batteries[index].missilesLeft -= 1

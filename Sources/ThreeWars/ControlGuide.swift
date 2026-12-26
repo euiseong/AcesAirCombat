@@ -20,28 +20,28 @@ enum ControlGuide {
     static func columns(pullIsUpArrow: Bool) -> [[Group]] {
         [
             [
-                Group(title: "조종", rows: [
-                    ("↑  ↓", pullIsUpArrow ? "기수 들기 / 내리기" : "기수 내리기 / 들기"), ("←  →", "좌우로 기울이기"), ("A  D", "방향타"),
-                    ("W  S", "출력 올리기 / 내리기"), ("Tab", "비상 출력 / 후기 연소"),
-                    ("N", "마우스 조종 켜기 / 끄기 (왼쪽 단추 = 기총)"),
-                    ("P", "자동 조종: 다음 경유점으로"),
+                Group(title: tr("조종", "Flying"), rows: [
+                    ("↑  ↓", pullIsUpArrow ? tr("기수 들기 / 내리기", "Nose up / down") : tr("기수 내리기 / 들기", "Nose down / up")), ("←  →", tr("좌우로 기울이기", "Roll left / right")), ("A  D", tr("방향타", "Rudder")),
+                    ("W  S", tr("출력 올리기 / 내리기", "Power up / down")), ("Tab", tr("비상 출력 / 후기 연소", "Emergency power / afterburner")),
+                    ("N", tr("마우스 조종 켜기 / 끄기 (왼쪽 단추 = 기총)", "Mouse control on / off (left button = guns)")),
+                    ("P", tr("자동 조종: 다음 경유점으로", "Autopilot to the next waypoint")),
                 ]),
-                Group(title: "기체", rows: [
-                    ("F", "플랩: 올림, 반, 전부"), ("G", "착륙장치"), ("B", "에어브레이크, 땅에서는 바퀴 브레이크"),
-                    ("L", "제동 낙하산 (있는 기체만)"), ("E 두 번", "탈출"),
+                Group(title: tr("기체", "Aircraft"), rows: [
+                    ("F", tr("플랩: 올림, 반, 전부", "Flaps: up, half, full")), ("G", tr("착륙장치", "Landing gear")), ("B", tr("에어브레이크, 땅에서는 바퀴 브레이크", "Airbrake, on the ground wheel brakes")),
+                    ("L", tr("제동 낙하산 (있는 기체만)", "Drag chute (if fitted)")), (tr("E 두 번", "E twice"), tr("탈출", "Eject")),
                 ]),
             ],
             [
-                Group(title: "전투", rows: [
-                    ("스페이스", "기총 발사"), ("엔터", "미사일 발사"), ("R", "미사일 종류 바꾸기"),
-                    ("T", "다음 적기를 표적으로"), ("Y", "조준선에 가까운 적기를 표적으로"),
-                    ("Z", "편대: 내 표적을 공격"), ("X", "편대: 나를 엄호"),
+                Group(title: tr("전투", "Combat"), rows: [
+                    (tr("스페이스", "Space"), tr("기총 발사", "Fire guns")), (tr("엔터", "Enter"), tr("미사일 발사", "Fire missile")), ("R", tr("미사일 종류 바꾸기", "Change missile type")),
+                    ("T", tr("다음 적기를 표적으로", "Target the next enemy")), ("Y", tr("조준선에 가까운 적기를 표적으로", "Target the enemy nearest the sight")),
+                    ("Z", tr("편대: 내 표적을 공격", "Wingmen: attack my target")), ("X", tr("편대: 나를 엄호", "Wingmen: cover me")),
                 ]),
-                Group(title: "보기", rows: [
-                    ("1", "조종석. 한 번 더 누르면 실제 / 간이 전환"), ("2  3  4", "뒤따르기 / 표적 바라보기 / 지나가는 모습"),
-                    ("Q  U  C", "뒤돌아보기 / 계기판 보기 / 확대 (누르는 동안)"), ("오른쪽 단추", "누른 채 움직여 둘러보기"),
-                    ("M", "지도: 작게, 크게, 끄기"), ("K", "다음 경유점 고르기"),
-                    ("V", "시간 4배, 자동 조종 중에는 12배까지"), ("H", "비행 마치기"), ("esc", "일시 정지"),
+                Group(title: tr("보기", "Views"), rows: [
+                    ("1", tr("조종석. 한 번 더 누르면 실제 / 간이 전환", "Cockpit. Again to switch real / simple")), ("2  3  4", tr("뒤따르기 / 표적 바라보기 / 지나가는 모습", "Chase / look at target / fly-by")),
+                    ("Q  U  C", tr("뒤돌아보기 / 계기판 보기 / 확대 (누르는 동안)", "Look back / at the panel / zoom (hold)")), (tr("오른쪽 단추", "Right button"), tr("누른 채 움직여 둘러보기", "Hold and move to look around")),
+                    ("M", tr("지도: 작게, 크게, 끄기", "Map: small, large, off")), ("K", tr("다음 경유점 고르기", "Choose the next waypoint")),
+                    ("V", tr("시간 4배, 자동 조종 중에는 12배까지", "Time ×4, up to ×12 on autopilot")), ("H", tr("비행 마치기", "End the flight")), ("esc", tr("일시 정지", "Pause")),
                 ]),
             ],
         ]

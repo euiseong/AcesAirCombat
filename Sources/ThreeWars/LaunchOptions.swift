@@ -9,7 +9,11 @@ struct LaunchOptions {
     var page: String?       // menu page to open, see GameFlow.jump
     var mission: String?    // mission to open or fly at once
     var fighter: String?
+    var language: Language?     // ko or en, whatever the settings and the system say
+    var isArcade = false        // for a picture
     var theater: Theater?
+    var region: Region?     // with `at`: where a flight without a mission begins
+    var place = SIMD2<Double>.zero   // km east and south of the middle of the region
     var start = SortieStart.air   // air, runway or approach
     var autopilot = false
     var landsOnBelly = false      // the computer forgets the wheels
@@ -53,7 +57,12 @@ struct LaunchOptions {
         page = values["page"]
         mission = values["mission"]
         fighter = values["fighter"]
+        language = values["language"].map { Language.first(of: [$0]) }
+        isArcade = values["arcade"] == "1"
         theater = values["theater"].flatMap(Theater.init(rawValue:))
+        region = values["region"].flatMap(Region.init(rawValue:))
+        let place = (values["at"] ?? "").split(separator: ",").compactMap { Double($0) }
+        if place.count == 2 { self.place = SIMD2(place[0], place[1]) }
         start = values["start"] == "runway" ? .runway : values["start"] == "approach" ? .approach : .air
         autopilot = values["autopilot"] == "1"
         landsOnBelly = values["belly"] == "1"

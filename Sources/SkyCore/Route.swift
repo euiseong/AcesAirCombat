@@ -50,9 +50,16 @@ public extension Mission {
         }
     }
 
-    /// Out, to where the fight is expected, and home again.
-    func route(from start: SortieStart, terrain: any TerrainSource) -> [RoutePoint] {
+    /// Out, to where the fight is expected, and home again. `departure`: where the player is as the mission begins and how
+    /// fast the fighter goes there, m/s, once that is known.
+    func route(from start: SortieStart, terrain: any TerrainSource, departure: (place: Vec3, speed: Double)? = nil) -> [RoutePoint] {
         guard let lead = flights.first else { return [] }
-        return RoutePlanner(mission: self, lead: lead, base: homeBase(for: start, in: terrain), terrain: terrain).route(from: start)
+        return RoutePlanner(mission: self, lead: lead, base: homeBase(for: start, in: terrain), terrain: terrain, departure: departure).route(from: start)
+    }
+
+    /// Where a player who is at `departure` can still catch this flight, which is at `place` by now.
+    internal func interception(of flight: Flight, now place: Vec3, terrain: any TerrainSource, departure: (place: Vec3, speed: Double)) -> RoutePoint? {
+        guard let lead = flights.first else { return nil }
+        return RoutePlanner(mission: self, lead: lead, base: nil, terrain: terrain, departure: departure).interception(of: flight, now: place)
     }
 }

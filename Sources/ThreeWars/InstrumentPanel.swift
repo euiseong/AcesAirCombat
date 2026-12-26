@@ -24,7 +24,9 @@ struct PanelReadings {
     var isOnWheels = false
     var brakes = 0.0            // of the wheels
     var isStalling = false
+    var isAtLimit = false       // the wing gives all it has
     var rounds: Int?            // nil for an aircraft without guns
+    var isEndless = false       // neither rounds nor fuel run out
 
     // For the instruments of the real cockpit, which `CockpitGauges` keeps up to date.
     var trueAirspeed = 0.0
@@ -76,7 +78,7 @@ struct RadarContact {
 
 extension PanelReadings {
     /// What the pilot has switched on beyond full power.
-    var boostWord: String { isJet ? "후기 연소" : "비상 출력" }
+    var boostWord: String { isJet ? tr("후기 연소", "Afterburner") : tr("비상 출력", "Emergency power") }
 
     /// Whether the chosen enemy shows on a scope that reaches so far, m, and so many degrees to each side.
     func tracks(within range: Double, _ halfAngle: Double) -> Bool {
@@ -106,6 +108,7 @@ extension PanelReadings {
         isOnWheels = model.undercarriage?.isOnWheels == true
         brakes = model.undercarriage?.brakes ?? 0
         isStalling = model.readout.separation > 0.01
+        isAtLimit = model.readout.wingUse > 0.94 && !isOnWheels
     }
 }
 
@@ -153,7 +156,7 @@ struct InstrumentPanel {
         if showsSight { sight(readings.era, on: &hud) }
         statusLines(readings, bottom: row - radius - 16, on: &hud)
         if readings.isStalling {
-            hud.text("실속", at: SIMD2(hud.center.x, hud.center.y + stall), size: 26, color: Self.warning, align: .center)
+            hud.text(tr("실속", "Stall"), at: SIMD2(hud.center.x, hud.center.y + stall), size: 26, color: Self.warning, align: .center)
         }
     }
 
@@ -198,7 +201,7 @@ struct InstrumentPanel {
 
     /// Long hand: hundreds of metres. Short hand: thousands.
     private func altimeter(_ readings: PanelReadings, at center: SIMD2<Float>, radius: Float, on hud: inout HUDCanvas) {
-        face("고도 m", at: center, radius: radius, on: &hud)
+        face(tr("고도 m", "Alt m"), at: center, radius: radius, on: &hud)
         for digit in 0..<10 {
             let a = Float(digit) / 10 * 2 * .pi
             hud.line(HUDCanvas.onDial(center, radius: radius * 0.82, angle: a),
@@ -215,7 +218,7 @@ struct InstrumentPanel {
     }
 
     private func engineDial(_ readings: PanelReadings, at center: SIMD2<Float>, radius: Float, on hud: inout HUDCanvas) {
-        face("출력 %", at: center, radius: radius, on: &hud)
+        face(tr("출력 %", "Power %"), at: center, radius: radius, on: &hud)
         for i in 0...10 { tick(Double(i) / 10, at: center, radius: radius, on: &hud) }
         if readings.boost > 0.01 {
             hud.arc(center, radius: radius * 0.96, from: -Self.sweep, to: angle(readings.boost), width: 4, color: style.sight)
@@ -264,7 +267,7 @@ struct InstrumentPanel {
     // MARK: Top and center
 
     private func compass(_ readings: PanelReadings, on hud: inout HUDCanvas) {
-        let names = [0: "북", 90: "동", 180: "남", 270: "서"]
+        let names = [0: tr("북", "N"), 90: tr("동", "E"), 180: tr("남", "S"), 270: tr("서", "W")]
         let degrees = (readings.heading.degrees + 360).truncatingRemainder(dividingBy: 360)
         let perDegree: Float = 4
         let reach = 45.0
@@ -329,20 +332,24 @@ struct InstrumentPanel {
     }
 
     private func statusLines(_ readings: PanelReadings, bottom: Float, on hud: inout HUDCanvas) {
-        var left: [(String, SIMD4<Float>)] = [("연료 \(Int((readings.fuel * 100).rounded()))%", readings.fuel < 0.15 ? Self.warning : style.ink)]
-        if readings.gear > 0.01 { left.append((readings.gear > 0.99 ? "착륙장치 내림" : "착륙장치 작동 중", style.ink)) }
-        if readings.flaps > 0.01 { left.append(("플랩 \(Int((readings.flaps * 100).rounded()))%", style.ink)) }
+        var left: [(String, SIMD4<Float>)] = [
+            (tr("연료", "Fuel") + " " + (readings.isEndless ? CombatHUD.endless : "\(Int((readings.fuel * 100).rounded()))%"),
+             readings.fuel < 0.15 && !readings.isEndless ? Self.warning : style.ink),
+        ]
+        if readings.gear > 0.01 { left.append((readings.gear > 0.99 ? tr("착륙장치 내림", "Gear down") : tr("착륙장치 작동 중", "Gear moving"), style.ink)) }
+        if readings.flaps > 0.01 { left.append((tr("플랩", "Flaps") + " \(Int((readings.flaps * 100).rounded()))%", style.ink)) }
         if readings.isOnWheels {
-            if readings.brakes > 0.01 { left.append(("바퀴 브레이크", style.ink)) }
+            if readings.brakes > 0.01 { left.append((tr("바퀴 브레이크", "Wheel brakes"), style.ink)) }
         } else if readings.airbrake > 0.01 {
-            left.append(("에어브레이크", style.ink))
+            left.append((tr("에어브레이크", "Airbrake"), style.ink))
         }
         for (i, line) in left.enumerated() {
             hud.text(line.0, at: SIMD2(20, bottom - Float(i) * 20), size: 14, color: line.1)
         }
         var right: [(String, SIMD4<Float>)] = []
         if let rounds = readings.rounds {
-            right.append(("기총 \(rounds)발", rounds == 0 ? Self.warning : style.ink))
+            right.append(readings.isEndless ? (tr("기총", "Guns") + " " + CombatHUD.endless, style.ink)
+                : (tr("기총 \(rounds)발", "Guns \(rounds)"), rounds == 0 ? Self.warning : style.ink))
         }
         if readings.boost > 0.01 { right.append((readings.boostWord, style.sight)) }
         for (i, line) in right.enumerated() {

@@ -9,15 +9,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var host: GameHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = makeMenu()
         do {
             let host = try GameHost(options: options)
+            NSApp.mainMenu = makeMenu()
+            host.onLanguage = { [weak self] in NSApp.mainMenu = self?.makeMenu() }
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered, defer: false
             )
-            window.title = "세 전쟁의 하늘"
+            window.title = gameTitle
             window.contentView = host.view
             window.contentMinSize = NSSize(width: 960, height: 600)
             window.collectionBehavior = .fullScreenPrimary
@@ -31,8 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
         } catch {
             let alert = NSAlert()
-            alert.messageText = "게임을 시작할 수 없습니다"
-            alert.informativeText = "그래픽 장치를 준비하지 못했습니다: \(error)"
+            alert.messageText = tr("게임을 시작할 수 없습니다", "The game cannot start")
+            alert.informativeText = tr("그래픽 장치를 준비하지 못했습니다: \(error)", "The graphics device could not be set up: \(error)")
             alert.runModal()
             NSApp.terminate(nil)
         }
@@ -42,10 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeMenu() -> NSMenu {
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "세 전쟁의 하늘 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let windowMenu = NSMenu(title: "윈도우")
+        appMenu.addItem(withTitle: tr("\(gameTitle) 종료", "Quit \(gameTitle)"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let windowMenu = NSMenu(title: tr("윈도우", "Window"))
         let fullScreen = windowMenu.addItem(
-            withTitle: "전체 화면", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"
+            withTitle: tr("전체 화면", "Full Screen"), action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"
         )
         fullScreen.keyEquivalentModifierMask = [.command, .control]
 
@@ -106,13 +107,17 @@ final class GameHost: NSObject, MTKViewDelegate, NSWindowDelegate {
     private var game: Game
     private var lastFrame: CFTimeInterval?
     private var loadingFramesShown = 0
+    private var language: Language
+    /// The player has chosen another language, and the menu bar needs it too.
+    var onLanguage: (() -> Void)?
 
     init(options: LaunchOptions) throws {
         renderer = try Renderer()
         let sound = SoundSystem()
         sound.isMuted = options.isMuted
         sound.start()   // without an audio device the game goes on in silence
-        game = Game(options: options, logbook: .load(), sound: sound)
+        game = Game(options: options, logbook: .ofPlayer(), sound: sound)
+        language = Language.current
         view = GameView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), device: renderer.device)
         super.init()
         view.colorPixelFormat = Renderer.colorFormat
@@ -143,6 +148,10 @@ final class GameHost: NSObject, MTKViewDelegate, NSWindowDelegate {
         let now = CACurrentMediaTime()
         game.advance(realTime: now - (lastFrame ?? now))
         lastFrame = now
+        if language != Language.current {
+            language = Language.current
+            onLanguage?()
+        }
 
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let buffer = renderer.queue.makeCommandBuffer() else { return }

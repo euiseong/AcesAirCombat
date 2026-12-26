@@ -15,6 +15,38 @@ func missionChecks() {
         let faults = faults(in: mission)
         check("mission \(mission.id): consistent", faults.isEmpty, faults.joined(separator: "; "))
     }
+    defer { Language.current = .korean }
+    for language in Language.allCases {
+        Language.current = language
+        let faults = Mission.all.flatMap { mission -> [String] in
+            let texts = [mission.title, mission.date, mission.place, mission.background, mission.orders] + mission.flights.map(\.callsign)
+            let fighters = Roster.fighters(era: mission.theater.era, side: mission.side).map(\.spec)
+            let notes = fighters.flatMap { mission.historyNotes(flying: $0) } + fighters.compactMap { mission.drawback(of: $0) }
+            return texts.filter { $0.isEmpty || $0.hasHangul != (language == .korean) }.map { "\(mission.id): \"\($0)\"" }
+                + notes.filter { $0.hasHangul != (language == .korean) }
+        }
+        check("missions: told in \(language)", faults.isEmpty, faults.joined(separator: "; "))
+    }
+    // Warnings name real pairs, and somebody warned is always told what to fly instead.
+    let pairs = Mission.all.flatMap { mission in
+        Roster.fighters(era: mission.theater.era, side: mission.side).filter { $0.spec.theater == mission.theater && mission.drawback(of: $0.spec) != nil }
+    }
+    let written = Roster.drawbacks.values.map(\.count).reduce(0, +)
+    check("missions: every warning about a fighter is shown", pairs.count == written, "\(pairs.count) of \(written)")
+    check("missions: a suited fighter for each", Mission.all.allSatisfy { !$0.suitedFighters.isEmpty })
+    check("missions: the same day in both languages", Mission.all.allSatisfy { mission in
+        func numbers(_ language: Language) -> [Int] {
+            Language.current = language
+            return mission.date.split { !$0.isNumber }.compactMap { Int($0) }
+        }
+        let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        let korean = numbers(.korean), english = numbers(.english)      // year, month, day against day, year
+        return korean.first == english.last && Array(korean.dropFirst(2)) == Array(english.dropLast()) && mission.date.hasPrefix(months[korean[1] - 1])
+    })
+}
+
+extension String {
+    var hasHangul: Bool { unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } }
 }
 
 private func faults(in mission: Mission) -> [String] {

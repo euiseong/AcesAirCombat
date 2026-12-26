@@ -10,8 +10,10 @@ trap 'rm -rf "$OUT"' EXIT
 # The terrain part times itself, so it comes last and alone.
 for part in $("$BIN/CoreCheck" parts); do [ "$part" = terrain ] || "$BIN/CoreCheck" part "$part" > "$OUT/$part.txt" 2>&1 & done
 "$BIN/ThreeWars" --aircraft-check 1 > "$OUT/aircraft.txt" 2>&1 &
-"$BIN/ThreeWars" --map-check 1 > "$OUT/map.txt" 2>&1 &
-"$BIN/ThreeWars" --session-check 1 > "$OUT/session.txt" 2>&1 &
+for language in ko en; do
+    "$BIN/ThreeWars" --map-check 1 --language $language > "$OUT/map-$language.txt" 2>&1 &
+    "$BIN/ThreeWars" --session-check 1 --language $language > "$OUT/session-$language.txt" 2>&1 &
+done
 wait
 "$BIN/CoreCheck" part terrain > "$OUT/terrain.txt" 2>&1
 

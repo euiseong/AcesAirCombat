@@ -104,6 +104,7 @@ struct Airframe {
 /// One aircraft as the weapons see it during a step. Positions are for the end of the step.
 struct HitBody {
     let id: CombatantID
+    let side: Side
     let position: Vec3
     let velocity: Vec3
     let speed: Double
@@ -112,6 +113,7 @@ struct HitBody {
 
     init(_ combatant: Combatant) {
         id = combatant.id
+        side = combatant.side
         position = combatant.flight.state.position
         velocity = combatant.flight.state.velocity
         speed = simd_length(velocity)

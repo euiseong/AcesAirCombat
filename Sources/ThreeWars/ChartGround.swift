@@ -26,7 +26,7 @@ enum ChartGround {
         static let road = SIMD3<Float>(0.660, 0.440, 0.340)
         static let shallows = SIMD3<Float>(0.745, 0.855, 0.875)
         static let sea = SIMD3<Float>(0.640, 0.775, 0.835)
-        static let river = SIMD3<Float>(0.700, 0.804, 0.823)
+        static let river = SIMD3<Float>(0.540, 0.700, 0.790)
         static let shore = SIMD3<Float>(0.300, 0.450, 0.560)
         static let mud = SIMD3<Float>(0.800, 0.800, 0.735)
     }
@@ -121,6 +121,7 @@ enum ChartGround {
         }
         let water = here.fresh > 0.5 ? Ink.river : blend(Ink.shallows, Ink.sea, depth / 25)
         color = blend(color, water, wet)
-        return blend(color, Ink.shore, (1 - abs(edge) / 1.1) * 0.75)
+        // The banks of a river would run together into one dark band.
+        return here.fresh > 0.5 ? color : blend(color, Ink.shore, (1 - abs(edge) / 1.1) * 0.75)
     }
 }

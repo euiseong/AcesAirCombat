@@ -74,12 +74,13 @@ extension Battle {
     // MARK: Firing
 
     mutating func fireGuns(of id: CombatantID, trigger: Bool, dt: Double) {
+        let isEndless = hasArcadeHelp(id)
         for index in combatants[id].gunHeat.indices {
             let mount = combatants[id].flight.spec.guns[index]
             let roundsPerStep = Double(mount.count) * mount.roundsPerMinute / 60 * dt
             let waiting = combatants[id].gunHeat[index]
             let ready = waiting + roundsPerStep + 1e-9   // so that a sum of thirds still reaches a whole round
-            let fired = trigger ? min(Int(ready), combatants[id].roundsLeft[index]) : 0
+            let fired = trigger ? min(Int(ready), isEndless ? .max : combatants[id].roundsLeft[index]) : 0
             // At rest, or empty, at most one round waits in the chamber.
             combatants[id].gunHeat[index] = min(ready - Double(fired), 1)
             guard fired > 0 else { continue }
@@ -87,8 +88,11 @@ extension Battle {
             for round in 1...fired {
                 // The moment within this step when the round goes off.
                 let moment = ((Double(round) - waiting) / roundsPerStep).clamped(0, 1) * dt
-                fireRound(from: id, mount: mount, number: combatants[id].roundsLeft[index], moment: moment, dt: dt)
-                combatants[id].roundsLeft[index] -= 1
+                // The number goes on changing even where the rounds do not: it picks the barrel and the tracers.
+                let number = isEndless ? combatants[id].roundsFired[index] : combatants[id].roundsLeft[index]
+                fireRound(from: id, mount: mount, number: number, moment: moment, dt: dt)
+                combatants[id].roundsFired[index] += 1
+                if !isEndless { combatants[id].roundsLeft[index] -= 1 }
             }
             events.append(.gunFired(shooter: id, mount: index))
         }
@@ -131,7 +135,8 @@ extension Battle {
         // Nearly every shell is nowhere near any aircraft. Finding that out needs only these, kept apart
         // from the much larger `HitBody`.
         let places = bodies.map(\.position)
-        let widest = bodies.map { $0.airframe.radius + $0.speed * dt }.max() ?? 0
+        let help = isArcade ? player.map { (shooter: $0, side: combatants[$0].side) } : nil
+        let widest = (bodies.map { $0.airframe.radius + $0.speed * dt }.max() ?? 0) + (help == nil ? 0 : 2 * Arcade.margin)
         var hits: [ShellHit] = []
         var kept = 0
 
@@ -148,7 +153,7 @@ extension Battle {
 
             let reach = widest + simd_distance(shell.position, start)
             if Self.isAnyone(among: places, within: reach, of: shell.position),
-               let hit = Self.firstHit(by: shell, from: start, flightTime: flightTime, among: bodies) {
+               let hit = Self.firstHit(by: shell, from: start, flightTime: flightTime, among: bodies, help: help) {
                 hits.append(hit)
                 continue
             }
@@ -175,13 +180,25 @@ extension Battle {
 
     /// Follows the shell's path through each aircraft's own frame, so neither its speed nor the
     /// aircraft's can carry it through between two steps.
-    private static func firstHit(by shell: Shell, from start: Vec3, flightTime: Double, among bodies: [HitBody]) -> ShellHit? {
+    /// `help` names the one whose shells hit the other side when they only come close.
+    private static func firstHit(
+        by shell: Shell, from start: Vec3, flightTime: Double, among bodies: [HitBody], help: (shooter: CombatantID, side: Side)?
+    ) -> ShellHit? {
         var best: ShellHit?
         var fraction = Double.infinity
         for (index, body) in bodies.enumerated() where body.id != shell.shooter {
             let from = body.toBody.act(start - (body.position - body.velocity * flightTime))
             let to = body.toBody.act(shell.position - body.position)
-            guard let struck = body.airframe.firstHit(from: from, to: to), struck.fraction < fraction else { continue }
+            guard let struck = body.airframe.firstHit(from: from, to: to) else {
+                guard let help, help.shooter == shell.shooter, help.side != body.side,
+                      let near = body.airframe.nearMiss(from: from, to: to, margin: Arcade.margin), near.fraction < fraction else { continue }
+                fraction = near.fraction
+                best = ShellHit(
+                    shell: shell, body: index, part: near.part, point: near.point,
+                    place: body.position - body.velocity * (flightTime * (1 - fraction)) + body.toBody.inverse.act(near.point))
+                continue
+            }
+            guard struck.fraction < fraction else { continue }
             fraction = struck.fraction
             best = ShellHit(
                 shell: shell, body: index, part: struck.part,

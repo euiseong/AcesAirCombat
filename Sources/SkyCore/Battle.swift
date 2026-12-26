@@ -46,6 +46,8 @@ public struct Combatant: Sendable {
     public var missilesLeft: [Int]       // per entry in spec.missiles
     public var gunHeat: [Double]         // per entry in spec.guns, fraction of the next round
     public var victories = 0
+    public internal(set) var roundsFired: [Int]      // per entry in spec.guns
+    public internal(set) var missilesFired = 0
     var gunners: [GunnerState] = []      // per entry in spec.turrets
     /// The last one to do meaningful damage, who gets the victory if this aircraft is lost.
     public internal(set) var lastAttacker: CombatantID?
@@ -83,6 +85,11 @@ public struct BattleView: Sendable {
     public var sunDirection = Battle.defaultSun
 }
 
+public extension Battle {
+    /// What every pilot sees of it.
+    var view: BattleView { BattleView(time: time, combatants: combatants, missiles: missiles, terrain: terrain, sunDirection: sunDirection) }
+}
+
 public protocol PilotBrain: Sendable {
     mutating func command(for id: CombatantID, in view: BattleView, dt: Double) -> PilotCommand
     /// Brains that take no orders can leave this out.
@@ -105,6 +112,8 @@ public struct Battle: Sendable {
     public var player: CombatantID?
     /// Below 1 the player's aircraft takes hits better than the same aircraft flown by the computer.
     public var playerDamageScale = 1.0
+    /// See `Arcade`: the player never runs out of anything, and hits more easily.
+    public var isArcade = false
     public internal(set) var batteries: [GroundBattery] = []
     var flak: [FlakRound] = []
     var tick = 0
@@ -130,7 +139,8 @@ public struct Battle: Sendable {
             flight: FlightModel(spec: spec, position: position, heading: heading, speed: speed, fuelFraction: fuelFraction),
             roundsLeft: spec.guns.map { $0.count * $0.roundsPerGun },
             missilesLeft: spec.missiles.map(\.count),
-            gunHeat: spec.guns.map { _ in 0 }
+            gunHeat: spec.guns.map { _ in 0 },
+            roundsFired: spec.guns.map { _ in 0 }
         ))
         combatants[id].gunners = spec.turrets.map { GunnerState(roundsLeft: $0.gun.count * $0.gun.roundsPerGun) }
         combatants[id].flight.storesMass = spec.missiles.reduce(0) { $0 + Double($1.count) * $1.missile.launchMass }
@@ -151,7 +161,7 @@ public struct Battle: Sendable {
 
     public mutating func step(player playerCommand: PilotCommand, dt: Double) {
         events.removeAll(keepingCapacity: true)
-        let view = BattleView(time: time, combatants: combatants, missiles: missiles, terrain: terrain, sunDirection: sunDirection)
+        let view = self.view
 
         var commands = [PilotCommand](repeating: PilotCommand(), count: combatants.count)
         for id in combatants.indices where combatants[id].status == .flying {
@@ -166,6 +176,7 @@ public struct Battle: Sendable {
         for id in combatants.indices where combatants[id].status != .destroyed {
             let hasWheels = combatants[id].flight.undercarriage != nil
             if hasWheels { layGround(under: id) }
+            combatants[id].flight.burnsFuel = !hasArcadeHelp(id)
             combatants[id].flight.step(commands[id].flight, dt: dt)
             let place = combatants[id].position
             if hasWheels ? settleOnGround(id) : place.y <= terrain.height(x: place.x, z: place.z) + 1 {

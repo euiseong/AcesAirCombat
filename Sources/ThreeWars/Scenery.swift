@@ -182,7 +182,7 @@ final class Scenery {
         let farthest = isBehind ? Self.farthestBehind : Self.farthest, thinning = isBehind ? Self.thinningBehind : Self.thinning
         var view = view
         let volume = ViewVolume(view)
-        let theater = scene.terrain.theater
+        let look = scene.terrain.look
         let eye = scene.camera.position
         var drawn = 0
 
@@ -206,7 +206,7 @@ final class Scenery {
             let share = ((last - nearest) / (last - first)).clamped(0, 1)
             let count = min(group.count, Int((Double(group.count) * share).rounded(.up)))
             guard count > 0 else { return }
-            let palette = Self.palette(group.kind, theater)
+            let palette = Self.palette(group.kind, look)
             var batch = PropBatch(
                 origin: SIMD4(origin, 0), tintLow: palette.low, tintHigh: palette.high, reach: SIMD4(Float(last), Float(first), Float(base + group.first), Float(group.count))
             )
@@ -336,7 +336,7 @@ final class Scenery {
         var planted: [PropKind: [(rank: Double, instance: PropInstance)]] = [:]
         var low = Double.infinity, high = -Double.infinity
         let left = Double(cell.key.x) * Self.cellSize, top = Double(cell.key.z) * Self.cellSize
-        let theater = terrain.theater
+        let theater = terrain.look.land, isSnowy = terrain.look.isSnowy
 
         var lean = SIMD2<Double>.zero   // of the ground last surveyed
 
@@ -371,7 +371,7 @@ final class Scenery {
                 switch theater {
                 case .europe:
                     if isWood {
-                        add(r[2] < 0.12 ? .conifer : .broadleaf, x, y, z, turn: r[3], size: 0.35 + 0.6 * r[2], tint: r[3], rank: r[3])
+                        add(r[2] < (isSnowy ? 0.55 : 0.12) ? .conifer : .broadleaf, x, y, z, turn: r[3], size: 0.35 + 0.6 * r[2], tint: r[3], rank: r[3])
                     } else if cover.farm > 0.5 && !inTown {
                         let field = GroundPattern.parcel(at: SIMD2(x, z), districtSize: 1_700, block: SIMD2(430, 340), strips: 3.6)
                         if field.edge < 3.6 && field.district.y < 0.72 {
@@ -486,10 +486,13 @@ final class Scenery {
     }
 
     /// Two colours to blend between, and the smallest and largest size.
-    private static func palette(_ kind: PropKind, _ theater: Theater) -> (low: SIMD4<Float>, high: SIMD4<Float>) {
+    private static func palette(_ kind: PropKind, _ look: GroundLook) -> (low: SIMD4<Float>, high: SIMD4<Float>) {
+        let theater = look.land
         switch kind {
         case .broadleaf:
             switch theater {
+            // Bare in winter.
+            case .europe where look.isSnowy: return (SIMD4(0.080, 0.068, 0.054, 8), SIMD4(0.135, 0.116, 0.094, 17))
             case .europe: return (SIMD4(0.058, 0.094, 0.026, 8), SIMD4(0.108, 0.148, 0.046, 17))
             case .korea: return (SIMD4(0.110, 0.088, 0.055, 5), SIMD4(0.150, 0.115, 0.070, 10))
             case .pacific, .vietnam: return (SIMD4(0.044, 0.088, 0.020, 8), SIMD4(0.098, 0.150, 0.038, 17))
@@ -498,7 +501,7 @@ final class Scenery {
             return theater == .korea ? (SIMD4(0.034, 0.054, 0.026, 5), SIMD4(0.066, 0.090, 0.042, 12)) : (SIMD4(0.020, 0.040, 0.018, 10), SIMD4(0.040, 0.066, 0.028, 19))
         case .palm: return (SIMD4(0.050, 0.092, 0.020, 9), SIMD4(0.120, 0.160, 0.042, 18))
         case .jungle: return (SIMD4(0.036, 0.078, 0.018, 14), SIMD4(0.086, 0.138, 0.034, 29))
-        case .bush: return theater == .korea ? (SIMD4(0.090, 0.075, 0.045, 1.5), SIMD4(0.140, 0.110, 0.060, 3.5)) : (SIMD4(0.040, 0.068, 0.020, 2), SIMD4(0.078, 0.108, 0.034, 4.5))
+        case .bush: return theater == .korea || look.isSnowy ? (SIMD4(0.090, 0.075, 0.045, 1.5), SIMD4(0.140, 0.110, 0.060, 3.5)) : (SIMD4(0.040, 0.068, 0.020, 2), SIMD4(0.078, 0.108, 0.034, 4.5))
         case .house: return (SIMD4(0.270, 0.098, 0.055, 0.8), SIMD4(0.115, 0.110, 0.115, 1.2))
         case .hut:
             switch theater {

@@ -1,6 +1,9 @@
 import AppKit
+import SkyCore
 
 let options = LaunchOptions(CommandLine.arguments)
+// Until the settings have been read.
+Language.current = options.language ?? .ofSystem
 
 Posture.tryOut(CommandLine.arguments)
 if let code = AircraftSheet.run(CommandLine.arguments) ?? CockpitSheet.run(CommandLine.arguments) { exit(code) }

@@ -25,8 +25,7 @@ public struct SortiePilot: Sendable {
 
     public mutating func command(for sortie: Sortie, dt: Double) -> PilotCommand {
         let flight = sortie.player.flight, battle = sortie.battle
-        let view = BattleView(time: battle.time, combatants: battle.combatants, missiles: battle.missiles, terrain: battle.terrain,
-                              sunDirection: battle.sunDirection)
+        let view = battle.view
         switch leg {
         case .field:
             var command = PilotCommand()

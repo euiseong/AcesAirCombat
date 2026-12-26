@@ -37,6 +37,8 @@ public struct FlightReadout: Sendable {
     public var beta = 0.0
     public var loadFactor = 1.0
     public var separation = 0.0       // 0 attached flow ... 1 fully stalled
+    public var wingUse = 0.0          // angle of attack as a share of that at the stall
+    public var stickReach = 1.0       // how far the stick still turns the wing: less where the elevator is heavy
     public var thrust = 0.0
     public var drag = 0.0
 }
@@ -64,6 +66,11 @@ public struct FlightModel: Sendable {
 
     /// Keeps the stick from pulling past the stall.
     public var stallLimiter = true
+    /// For a stick moved by keys. A pilot pulls further at first and eases off as the nose comes up, and is there sooner than
+    /// the airframe by itself. A key is only up or down, so this does it. Computer pilots move the stick with care of their own.
+    public var leadsStick = false
+    /// Off for a tank that never runs dry.
+    public var burnsFuel = true
     public var storesMass = 0.0       // kg
     public var storesDragArea = 0.0   // m^2
     public var impairment = FlightImpairment()
@@ -147,7 +154,7 @@ public struct FlightModel: Sendable {
         state.velocity += state.attitude.act(acceleration) * dt
         state.position += state.velocity * dt
         state.attitude = state.attitude.rotated(byBodyRates: state.rates, dt: dt)
-        if hasFuel {
+        if hasFuel, burnsFuel {
             let flowRate = spec.engine.fuelFlow(air: air, thrust: thrust, power: state.power, boost: state.boost)
             state.fuel = max(0, state.fuel - flowRate * dt)
         }
@@ -155,6 +162,7 @@ public struct FlightModel: Sendable {
         readout = FlightReadout(
             airspeed: speed, indicatedAirspeed: ias, mach: mach, alpha: wingAlpha, beta: beta,
             loadFactor: force.y / (mass * standardGravity), separation: separation,
+            wingUse: wingAlpha * aero.liftSlope / max(maxLift, 0.01), stickReach: aero.pitchAuthorityByIAS(ias),
             thrust: thrust, drag: drag * pressureArea
         )
         if undercarriage?.isOnGround == true {
@@ -200,9 +208,9 @@ public struct FlightModel: Sendable {
         let stallFraction = (alpha / stallAlpha).clamped(0, 1)
         let targetBeta = -input.yaw.clamped(-1, 1) * impairment.controls * 8.0.radians + aero.adverseYaw * rollInput * stallFraction * stallFraction
 
-        // 1.0 at 150 m/s indicated, proportional to airspeed.
-        let frequency = (aero.pitchFrequency * ias / 150).clamped(0.05, 7)
-        let damping = 1.8 * frequency
+        // Proportional to airspeed.
+        let frequency = ((leadsStick ? 1.6 : 1) * aero.pitchFrequency * ias / 150).clamped(0.05, 7)
+        let damping = (leadsStick ? 1.7 : 1.8) * frequency
         let stiffness = frequency * frequency
         state.rates.x += (stiffness * (targetAlpha - alpha) - damping * (state.rates.x - turn.x)) * dt
         state.rates.y += (stiffness * (targetBeta - beta) - damping * (state.rates.y - turn.y)) * dt

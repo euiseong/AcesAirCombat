@@ -25,6 +25,8 @@ struct FlightMap {
     let status: String?
     /// Where the small one lies, if not in its usual place over the simple cockpit: see `corner`.
     var place: Area?
+    /// Those to be guarded, where they are now, while the way goes along with them.
+    var formation: RoutePoint?
 
     /// How much country the small one shows, m.
     private static let smallWidth = 40_000.0
@@ -44,8 +46,9 @@ struct FlightMap {
         var chart = ChartPainter(view: view, side: side)
         chart.sheet(on: &hud)
         chart.friendlyRoutes(symbols, on: &hud)
-        chart.route(route, next: next, on: &hud)
+        chart.route(route, next: next, among: symbols, on: &hud)
         chart.sites(symbols, on: &hud)
+        if let formation { chart.formation(at: formation.position, on: &hud) }
         chart.player(at: position, heading: heading, trail: trail, on: &hud)
         chart.places(symbols, on: &hud)
         chart.writeNames(on: &hud)
@@ -94,21 +97,27 @@ struct FlightMap {
     /// The next point in words: name, bearing, distance and minutes at the present speed.
     private func paintFoot(_ area: Area, unit: Float, on hud: inout HUDCanvas) {
         guard route.indices.contains(next) else { return }
-        let point = route[next], away = point.position - position, distance = hypot(away.x, away.z)
+        let point = formation ?? route[next], away = point.position - position, distance = hypot(away.x, away.z)
         let bearing = Int((atan2(away.x, -away.z).degrees + 360).rounded()) % 360
         let speed = hypot(velocity.x, velocity.z)
-        let minutes = speed > 30 ? "\(max(1, Int((distance / speed / 60).rounded())))분" : "– 분"
-        let numbers = String(format: "방위 %03d   %@   %@", bearing, CombatHUD.range(distance), minutes)
-        let ink = MenuPainter.ink, left = area.origin.x + 9 * unit, name = "\(next + 1)  \(point.name)"
+        let minutes = speed > 30 ? "\(max(1, Int((distance / speed / 60).rounded())))" + tr("분", " min") : tr("– 분", "– min")
+        let numbers = String(format: tr("방위", "Bearing") + " %03d   %@   %@", bearing, CombatHUD.range(distance), minutes)
+        let ink = MenuPainter.ink, left = area.origin.x + 9 * unit, name = formation == nil ? "\(next + 1)  \(point.name)" : point.name
         if size == .small {
             hud.text(name, at: SIMD2(left, area.origin.y + 17 * unit), size: 13 * unit, color: RouteMarks.color)
             hud.text(numbers, at: SIMD2(left, area.origin.y + 34 * unit), size: 12 * unit, color: ink)
         } else {
             let y = area.origin.y + 18.5 * unit
             hud.text(name, at: SIMD2(left, y), size: 14 * unit, color: RouteMarks.color)
-            hud.text(numbers, at: SIMD2(left + Typesetter.width(name, size: 14 * unit) + 24 * unit, y), size: 13 * unit, color: ink)
-            hud.text([status, "K 다음 지점   P 자동 조종   M 닫기"].compactMap { $0 }.joined(separator: "      "),
-                     at: SIMD2(area.origin.x + area.extent.x - 9 * unit, y), size: 12 * unit, color: MenuPainter.dim, align: .right)
+            let start = left + Typesetter.width(name, size: 14 * unit) + 24 * unit, right = area.origin.x + area.extent.x - 9 * unit
+            hud.text(numbers, at: SIMD2(start, y), size: 13 * unit, color: ink)
+            // The state of the autopilot before the keys, where a narrow map has no room for both.
+            let keys = tr("K 다음 지점   P 자동 조종   M 닫기", "K next point   P autopilot   M close")
+            let room = right - start - Typesetter.width(numbers, size: 13 * unit) - 12 * unit
+            let lines = [[status, keys].compactMap { $0 }.joined(separator: "      "), status ?? "M"]
+            if let line = lines.first(where: { Typesetter.width($0, size: 12 * unit) <= room }) {
+                hud.text(line, at: SIMD2(right, y), size: 12 * unit, color: MenuPainter.dim, align: .right)
+            }
         }
     }
 }

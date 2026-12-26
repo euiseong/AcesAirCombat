@@ -6,17 +6,17 @@ enum Difficulty: String, CaseIterable, Codable {
 
     var title: String {
         switch self {
-        case .easy: return "쉬움"
-        case .normal: return "보통"
-        case .hard: return "어려움"
+        case .easy: return tr("쉬움", "Easy")
+        case .normal: return tr("보통", "Normal")
+        case .hard: return tr("어려움", "Hard")
         }
     }
 
     var note: String {
         switch self {
-        case .easy: return "적이 한 단계 서툴고, 맞아도 덜 부서집니다."
-        case .normal: return "임무에 적힌 그대로입니다."
-        case .hard: return "적이 한 단계 능숙하고, 실속 방지 보조가 꺼집니다."
+        case .easy: return tr("적이 한 단계 서툴고, 맞아도 덜 부서집니다.", "Enemies are a step less skilled, and hits do less damage.")
+        case .normal: return tr("임무에 적힌 그대로입니다.", "Just as the mission has it.")
+        case .hard: return tr("적이 한 단계 능숙하고, 실속 방지 보조가 꺼집니다.", "Enemies are a step more skilled, and nothing keeps you from stalling.")
         }
     }
 
@@ -32,10 +32,12 @@ enum Difficulty: String, CaseIterable, Codable {
 
 struct Settings: Codable, Equatable {
     var difficulty = Difficulty.normal
+    var isArcade = false            // endless weapons and fuel, wider targets
     var effectsVolume = 0.8
     var musicVolume = 0.5
     var pullIsUpArrow = false       // up arrow raises the nose instead of lowering it
     var realCockpit = true          // which of the two cockpits a flight starts in
+    var language: Language?         // nil: that of the system
 
     init() {}
 
@@ -44,10 +46,12 @@ struct Settings: Codable, Equatable {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T { (try? saved.decodeIfPresent(T.self, forKey: key)) ?? fallback }
         difficulty = value(.difficulty, .normal)
+        isArcade = value(.isArcade, false)
         effectsVolume = value(.effectsVolume, 0.8)
         musicVolume = value(.musicVolume, 0.5)
         pullIsUpArrow = value(.pullIsUpArrow, false)
         realCockpit = value(.realCockpit, true)
+        language = value(.language, nil)
     }
 }
 
@@ -60,6 +64,7 @@ struct Logbook: Codable {
         var succeeded: Bool
         var survived: Bool
         var victories: Int
+        var isArcade: Bool?     // older entries do not say, and were not
     }
 
     var settings = Settings()
@@ -68,9 +73,20 @@ struct Logbook: Codable {
     var completed: Set<String> { Set(entries.filter(\.succeeded).map(\.missionID)) }
     var victories: Int { entries.reduce(0) { $0 + $1.victories } }
 
-    static let fileURL = URL.applicationSupportDirectory
-        .appending(path: "Skies of Three Wars", directoryHint: .isDirectory)
-        .appending(path: "logbook.json")
+    static let fileURL = file(in: gameTitle)
+    /// Where it was while the game had another name. Read once, and left as it is.
+    private static let formerURL = file(in: "Skies of Three Wars")
+
+    private static func file(in folder: String) -> URL {
+        URL.applicationSupportDirectory.appending(path: folder, directoryHint: .isDirectory).appending(path: "logbook.json")
+    }
+
+    /// The player's own, from before the game was renamed if there is no newer one.
+    static func ofPlayer(at url: URL = fileURL, before former: URL = formerURL) -> Logbook {
+        if !FileManager.default.fileExists(atPath: url.path), let data = try? Data(contentsOf: former),
+           let book = try? JSONDecoder().decode(Logbook.self, from: data) { return book }
+        return load(from: url)
+    }
 
     /// A missing file is a new player. An unreadable one is set aside, not overwritten.
     static func load(from url: URL = fileURL) -> Logbook {

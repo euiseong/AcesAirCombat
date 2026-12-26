@@ -112,7 +112,7 @@ final class TerrainPass: ScenePass {
     private let textures: TerrainTextures
     private let library: MTLLibrary
     /// Everything, what suffices where there is neither water nor a town nor an airfield, and everything with aircraft's shadows on it.
-    private var pipelines: [Theater: (full: MTLRenderPipelineState, plain: MTLRenderPipelineState, shadowed: MTLRenderPipelineState)] = [:]
+    private var pipelines: [GroundLook: (full: MTLRenderPipelineState, plain: MTLRenderPipelineState, shadowed: MTLRenderPipelineState)] = [:]
     private let depth: MTLDepthStencilState
     private let indices: MTLBuffer
     /// Index ranges for a patch drawn with 32, 16, 8, 4 or 2 quads along its side.
@@ -120,7 +120,7 @@ final class TerrainPass: ScenePass {
     private var ahead: PatchRing
     private var behind: PatchRing
     /// What the tiles were built from: the theater and the kind of ground, since a bare sea can stand in for any theater.
-    private var source: (theater: Theater, kind: any TerrainSource.Type)?
+    private var source: (region: Region, kind: any TerrainSource.Type)?
     private var land = LandConstants(airfields: (.init(), .init(), .init(), .init(), .init(), .init(), .init(), .init()))
     /// By density. First, once for each aircraft that throws its shadow on them, those of which only the frame round that shadow
     /// is painted. Then all of them, those for the full shader and the plain ones.
@@ -182,7 +182,7 @@ final class TerrainPass: ScenePass {
     /// The ground behind the aircraft, for the mirrors. Drawn before the main picture from the tiles that one keeps ready
     /// all around, so it neither asks for any nor waits.
     fileprivate func drawBehind(_ frame: SceneFrame, view: ViewConstants, encoder: MTLRenderCommandEncoder) {
-        guard Self.canShow(frame), source?.theater == frame.terrain.theater, source?.kind == type(of: frame.terrain) else { return }
+        guard Self.canShow(frame), source?.region == frame.terrain.region, source?.kind == type(of: frame.terrain) else { return }
         collectPatches(frame, view, .behind, asksForTiles: false)
         guard patchCount > 0 else { return }
         encoder.pushDebugGroup("Terrain behind")
@@ -193,7 +193,7 @@ final class TerrainPass: ScenePass {
     }
 
     private func drawPatches(_ frame: SceneFrame, _ view: ViewConstants, from buffer: MTLBuffer, at offset: Int, _ encoder: MTLRenderCommandEncoder) {
-        guard let pipeline = pipelines[frame.terrain.theater] else { return }
+        guard let pipeline = pipelines[frame.terrain.look] else { return }
         var view = view
         fillConstants(frame)
         encoder.setDepthStencilState(depth)
@@ -257,22 +257,22 @@ final class TerrainPass: ScenePass {
 
     private func prepareTheater(_ terrain: any TerrainSource) -> Bool {
         let kind = type(of: terrain)
-        if source?.theater != terrain.theater || source?.kind != kind {
+        if source?.region != terrain.region || source?.kind != kind {
             if source != nil {
                 waitForGPU()
                 tiles.removeAll()
                 scenery.removeAll()
             }
-            source = (terrain.theater, kind)
+            source = (terrain.region, kind)
         }
-        if pipelines[terrain.theater] == nil {
-            if let full = try? Self.makePipeline(device, library, terrain.theater),
-               let plain = try? Self.makePipeline(device, library, terrain.theater, isPlain: true),
-               let shadowed = try? Self.makePipeline(device, library, terrain.theater, isShadowed: true) {
-                pipelines[terrain.theater] = (full, plain, shadowed)
+        if pipelines[terrain.look] == nil {
+            if let full = try? Self.makePipeline(device, library, terrain.look),
+               let plain = try? Self.makePipeline(device, library, terrain.look, isPlain: true),
+               let shadowed = try? Self.makePipeline(device, library, terrain.look, isShadowed: true) {
+                pipelines[terrain.look] = (full, plain, shadowed)
             }
         }
-        return pipelines[terrain.theater] != nil
+        return pipelines[terrain.look] != nil
     }
 
     private static func range(_ level: Int32) -> Double { reach * TileKey.size(level: level) }
@@ -406,14 +406,16 @@ final class TerrainPass: ScenePass {
 
     // MARK: Setup
 
-    private static func makePipeline(_ device: MTLDevice, _ library: MTLLibrary, _ theater: Theater, isPlain: Bool = false, isShadowed: Bool = false) throws -> MTLRenderPipelineState {
+    private static func makePipeline(_ device: MTLDevice, _ library: MTLLibrary, _ look: GroundLook, isPlain: Bool = false, isShadowed: Bool = false) throws -> MTLRenderPipelineState {
         let constants = MTLFunctionConstantValues()
-        var number = theater.shaderNumber, isPlain = isPlain, isShadowed = isShadowed
-        constants.setConstantValue(&number, type: .int, index: 0)
+        var land = look.land.shaderNumber, sea = look.sea.shaderNumber, isSnowy = look.isSnowy, isPlain = isPlain, isShadowed = isShadowed
+        constants.setConstantValue(&land, type: .int, index: 0)
         constants.setConstantValue(&isPlain, type: .bool, index: 1)
         constants.setConstantValue(&isShadowed, type: .bool, index: 2)
+        constants.setConstantValue(&sea, type: .int, index: 3)
+        constants.setConstantValue(&isSnowy, type: .bool, index: 4)
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.label = "Terrain \(theater.rawValue)\(isPlain ? " plain" : isShadowed ? " with shadows" : "")"
+        descriptor.label = "Terrain \(look.land.rawValue)\(isPlain ? " plain" : isShadowed ? " with shadows" : "")"
         descriptor.vertexFunction = try library.makeFunction(name: isShadowed ? "shadedGroundVertex" : "groundVertex", constantValues: constants)
         descriptor.fragmentFunction = try library.makeFunction(name: "groundFragment", constantValues: constants)
         descriptor.colorAttachments[0].pixelFormat = Renderer.colorFormat

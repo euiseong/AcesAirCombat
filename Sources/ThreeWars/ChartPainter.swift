@@ -50,7 +50,7 @@ struct ChartPainter {
         let north = foot + SIMD2(15, -13) * unit
         if isFree(north + SIMD2(0, -7) * unit, SIMD2(12, 18) * unit) {
             hud.fill([north + SIMD2(0, -22) * unit, north + SIMD2(5, -8) * unit, north + SIMD2(0, -11) * unit, north + SIMD2(-5, -8) * unit], color: black)
-            write("북", at: north + SIMD2(0, 5) * unit, size: 10.5 * unit, color: black, align: .center, on: &hud)
+            write(tr("북", "N"), at: north + SIMD2(0, 5) * unit, size: 10.5 * unit, color: black, align: .center, on: &hud)
             take(north + SIMD2(0, -7) * unit, SIMD2(12, 18) * unit)
         }
 
@@ -111,7 +111,9 @@ struct ChartPainter {
         runway(half, 3.5 * unit, color)
         if isHome { runway(min(half, 6 * unit), 1.5 * unit, paper) }
         take(spot, SIMD2(repeating: 12 * unit))
-        name(isHome ? "\(field.name) (기지)" : field.name, at: spot, gap: 15 * unit, size: 12, color: color, isNeeded: isHome)
+        // Where a long name would fill the sheet from edge to edge, the full circle has to say that it is the base.
+        let base = tr("\(field.name) (기지)", "\(field.name) (base)"), hasRoom = Typesetter.width(base, size: 12 * unit) < 0.72 * view.area.extent.x
+        name(isHome && hasRoom ? base : field.name, at: spot, gap: 15 * unit, size: 12, color: color, isNeeded: isHome)
     }
 
     private mutating func site(_ site: GroundSite, on hud: inout HUDCanvas) {
@@ -128,7 +130,7 @@ struct ChartPainter {
             hud.line(spot + SIMD2(-4, 4) * unit, spot + SIMD2(4, -4) * unit, width: 2.2 * unit, color: color)
         }
         take(spot, SIMD2(repeating: 7 * unit))
-        name(site.kind == .missiles ? "미사일" : "대공포", at: spot, gap: 10 * unit, size: 11, color: color)
+        name(site.kind == .missiles ? tr("미사일", "SAM") : tr("대공포", "Flak"), at: spot, gap: 10 * unit, size: 11, color: color)
     }
 
     private mutating func landmark(_ landmark: Landmark, on hud: inout HUDCanvas) {
@@ -154,9 +156,15 @@ struct ChartPainter {
 
     // MARK: The way
 
-    /// `next` is nil on the ground, before the flight.
-    mutating func route(_ route: [RoutePoint], next: Int?, on hud: inout HUDCanvas) {
+    /// `next` is nil on the ground, before the flight. The numbers keep off the airfields among the symbols and off each other.
+    mutating func route(_ route: [RoutePoint], next: Int?, among symbols: [MapSymbol], on hud: inout HUDCanvas) {
         let spots = route.map { view.place($0.position) }, paper = ink.paper
+        let fields = symbols.compactMap { symbol -> SIMD2<Float>? in
+            guard case .airfield(let field, _) = symbol else { return nil }
+            return view.place(field.center)
+        }
+        var numbers: [SIMD2<Float>] = []
+        let around = [20, 30].flatMap { radius in (0..<8).map { HUDCanvas.onDial(.zero, radius: radius, angle: Float($0) * .pi / 4) } }
         for index in route.indices.dropFirst() {
             let isFlown = index < next ?? 0
             view.line(spots[index - 1], spots[index], width: 4.5 * unit, color: paper * SIMD4(1, 1, 1, isFlown ? 0.2 : 0.65), on: &hud)
@@ -168,9 +176,15 @@ struct ChartPainter {
         }
         for (index, point) in route.enumerated() {
             // The number stands beside a runway, not on it.
-            let offset: SIMD2<Float> = point.kind == .home ? SIMD2(15, -15) : point.kind == .takeOff ? SIMD2(-15, -15) : .zero
-            let spot = spots[index] + offset * unit, isNext = index == next, isPassed = index < next ?? 0
-            guard view.contains(spot, margin: 9 * unit) else { continue }
+            let wanted: [SIMD2<Float>] = point.kind == .home ? [SIMD2(15, -15), SIMD2(15, 15)] : point.kind == .takeOff ? [SIMD2(-15, -15), SIMD2(-15, 15)] : [.zero]
+            let ways = (wanted + around).map { spots[index] + $0 * unit }.filter { view.contains($0, margin: 9 * unit) }
+            let isNext = index == next, isPassed = index < next ?? 0
+            guard view.contains(spots[index] + wanted[0] * unit, margin: 9 * unit), let spot = ways.first(where: { way in
+                fields.allSatisfy { simd_distance($0, way) > 19.5 * unit } && numbers.allSatisfy { simd_distance($0, way) > 19.5 * unit }
+            }) ?? ways.first else { continue }
+            numbers.append(spot)
+            // What it stands for, where it has moved aside.
+            if wanted[0] == .zero, spot != spots[index] { hud.disc(spots[index], radius: 3 * unit, color: ink.course) }
             hud.disc(spot, radius: 9.5 * unit, color: paper * SIMD4(1, 1, 1, isPassed ? 0.6 : 1))
             hud.disc(spot, radius: 8 * unit, color: isNext ? ink.next : paper)
             hud.circle(spot, radius: 8 * unit, width: (isNext ? 2 : 1.4) * unit, color: ink.course * SIMD4(1, 1, 1, isPassed ? 0.45 : 1))
@@ -181,6 +195,16 @@ struct ChartPainter {
                 name(point.name, at: spot, gap: 12 * unit, size: 11.5, color: ink.course, isNeeded: isNext || next == nil, isFirst: isNext)
             }
         }
+    }
+
+    /// Friends in the air whom the player has to guard: three dots side by side.
+    mutating func formation(at position: Vec3, on hud: inout HUDCanvas) {
+        let spot = view.place(position)
+        guard view.contains(spot, margin: 9 * unit) else { return }
+        let dots = [SIMD2<Float>(0, -4), SIMD2(-5.5, 3.5), SIMD2(5.5, 3.5)].map { spot + $0 * unit }
+        for dot in dots { hud.disc(dot, radius: 4.4 * unit, color: ink.paper) }
+        for dot in dots { hud.disc(dot, radius: 3 * unit, color: ink.friend) }
+        take(spot, SIMD2(repeating: 9 * unit))
     }
 
     /// The way flown so far, and the aircraft with its nose where it points.
@@ -238,14 +262,19 @@ struct ChartPainter {
                 ways.map { name.spot + $0 }.filter { view.contains($0 - half, margin: 2) && view.contains($0 + half, margin: 2) }
             }
             let near = inside(name.gap == 0 ? [.zero, SIMD2(0, 1.5 * half.y), SIMD2(0, -1.5 * half.y)] : ways(name.gap))
-            var free = near.filter { isFree($0, half) }, last: SIMD2<Float>?
+            var free = near.filter { isFree($0, half) }
             if free.isEmpty, name.isNeeded {
-                // Further off, and if need be over something else.
-                let far = inside(ways(name.gap + 1.2 * name.size) + ways(name.gap + 2.4 * name.size))
+                // Further off. On the smallest sheets there may be no room at all; a name over a number helps nobody.
+                let low = view.area.origin + half + 2, high = view.area.origin + view.area.extent - half - 2
+                let shifts: [Float] = [-0.9, -0.45, 0, 0.45, 0.9]
+                let far = [Float(0), 1.2, 2.4, 3.6, 5, 6.5].flatMap { step -> [SIMD2<Float>] in
+                    let gap = name.gap + step * name.size
+                    let rows = shifts.flatMap { [SIMD2($0 * half.x, gap + half.y), SIMD2($0 * half.x, -gap - half.y)] }
+                    return (ways(gap) + rows).map { simd_clamp(name.spot + $0, simd_min(low, high), high) }
+                }
                 free = far.filter { isFree($0, half) }
-                last = (near + far).min { covered($0, half) < covered($1, half) }
             }
-            guard let middle = free.first(where: { !isCrossed($0, half) }) ?? free.first ?? last else { continue }
+            guard let middle = free.first(where: { !isCrossed($0, half) }) ?? free.first else { continue }
             take(middle, half)
             write(name.text, at: middle + SIMD2(0, name.size * 0.36), size: name.size, color: name.color, align: .center, on: &hud)
         }

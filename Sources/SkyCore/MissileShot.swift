@@ -23,6 +23,7 @@ public struct MissileShot: Sendable {
     public var maxRange = 0.0       // m, for this geometry and height
     public var offBoresight = 0.0   // deg between the launcher's nose and the target
     public var aspect = 0.0         // deg off the target's tail: 0 dead astern, 180 head-on
+    public var seekerHalfAngle = 0.0    // deg, how far off the nose the seeker sees
 
     public var isValid: Bool { refusal == nil }
 }
@@ -77,8 +78,12 @@ enum Seeker {
 
 extension MissileShot {
     init(
-        from shooter: Combatant, index: Int, at target: Combatant?, terrain: any TerrainSource, sun: Vec3
+        from shooter: Combatant, index: Int, at target: Combatant?, terrain: any TerrainSource, sun: Vec3, hasArcadeHelp: Bool = false
     ) {
+        if shooter.spec.missiles.indices.contains(index) {
+            seekerHalfAngle = shooter.spec.missiles[index].missile.seekerHalfAngle
+            if hasArcadeHelp { seekerHalfAngle = Arcade.seeker(seekerHalfAngle) }
+        }
         guard shooter.missilesLeft.indices.contains(index), shooter.missilesLeft[index] > 0 else {
             refusal = .noMissile
             return
@@ -108,7 +113,7 @@ extension MissileShot {
 
         refusal = {
             if abs(shooter.flight.readout.loadFactor) > missile.maxLaunchG { return .tooMuchG }
-            if offBoresight > missile.seekerHalfAngle { return .outsideSeeker }
+            if offBoresight > seekerHalfAngle { return .outsideSeeker }
             if missile.guidance == .infrared {
                 if missile.rearAspectOnly && aspect > Seeker.rearAspectToAcquire { return .wrongAspect }
                 if Seeker.isNearSun(sight, sun: sun) { return .sunInSeeker }
@@ -125,7 +130,8 @@ public extension Battle {
     /// Whether missile `index` of `shooter` would guide on `target` if fired now, and if not, why.
     func missileShot(by shooter: CombatantID, index: Int, at target: CombatantID?) -> MissileShot {
         let target = target.flatMap { combatants.indices.contains($0) ? combatants[$0] : nil }
-        return MissileShot(from: combatants[shooter], index: index, at: target, terrain: terrain, sun: sunDirection)
+        return MissileShot(from: combatants[shooter], index: index, at: target, terrain: terrain, sun: sunDirection,
+                           hasArcadeHelp: hasArcadeHelp(shooter))
     }
 }
 

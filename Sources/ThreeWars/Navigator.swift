@@ -10,6 +10,7 @@ struct Navigator {
     private(set) var trail: [Vec3] = []
 
     private var autopilot: Autopilot?
+    private var alarms = 0
     private var trailStep = 200.0           // m
 
     /// No enemy may be closer when time runs twelve times as fast, m.
@@ -21,7 +22,7 @@ struct Navigator {
 
     /// The quiet mark on the screen.
     var status: String? {
-        let words = [autopilot == nil ? nil : "자동 조종", pace > 1 ? "시간 \(Int(pace))배" : nil].compactMap { $0 }
+        let words = [autopilot == nil ? nil : tr("자동 조종", "Autopilot"), pace > 1 ? tr("시간 \(Int(pace))배", "Time ×\(Int(pace))") : nil].compactMap { $0 }
         return words.isEmpty ? nil : words.joined(separator: "   ")
     }
 
@@ -31,12 +32,12 @@ struct Navigator {
         guard sortie.playerIsFlying else { return nil }
         if autopilot != nil {
             letGo(sortie, pilot: &pilot)
-            return RadioCall(text: "자동 조종 해제", tone: .neutral)
+            return RadioCall(text: tr("자동 조종 해제", "Autopilot off"), tone: .neutral)
         }
         if let objection = Autopilot.objection(in: sortie) { return RadioCall(text: objection.refusal, tone: .bad) }
         autopilot = Autopilot(for: sortie.player)
         pilot.handOver()
-        return RadioCall(text: "자동 조종: \(sortie.route[sortie.nextPoint].name)", tone: .neutral)
+        return RadioCall(text: tr("자동 조종: ", "Autopilot: ") + (sortie.aim?.name ?? ""), tone: .neutral)
     }
 
     /// Gives the aircraft back when the player takes the stick or something happens, and slows time down again.
@@ -47,13 +48,15 @@ struct Navigator {
                 self.autopilot = nil
             } else if pilot.pushesStick {
                 letGo(sortie, pilot: &pilot)
-                call = RadioCall(text: "자동 조종 해제", tone: .neutral)
+                call = RadioCall(text: tr("자동 조종 해제", "Autopilot off"), tone: .neutral)
             } else if let objection = autopilot.objection(in: sortie) {
                 letGo(sortie, pilot: &pilot)
                 call = RadioCall(text: objection.farewell, tone: .bad)
             }
         }
-        if !sortie.playerIsFlying || (pace > 4 && !mayRush(sortie)) { pace = 1 }
+        // Nobody should lose the bombers while time flies.
+        if !sortie.playerIsFlying || (pace > 4 && !mayRush(sortie)) || sortie.alarms != alarms { pace = 1 }
+        alarms = sortie.alarms
         return call
     }
 
@@ -65,8 +68,7 @@ struct Navigator {
 
     /// Stick, rudder, throttle and, in a dive, the airbrake while it is on; everything else stays as the pilot has it.
     mutating func fly(_ sortie: Sortie, pilot: ControlInput) -> ControlInput {
-        let aim = sortie.route.isEmpty ? nil : sortie.route[sortie.nextPoint].position
-        guard let aim, var input = autopilot?.fly(sortie.player, to: aim, circles: sortie.staysAtNextPoint, in: sortie.battle, dt: Sortie.tick)
+        guard let aim = sortie.aim?.position, var input = autopilot?.fly(sortie.player, to: aim, moving: sortie.formation == nil ? .zero : sortie.ward?.velocity ?? .zero, circles: sortie.circlesAim, in: sortie.battle, dt: Sortie.tick)
         else { return pilot }
         input.flaps = pilot.flaps
         input.gearDown = pilot.gearDown
@@ -80,7 +82,7 @@ struct Navigator {
     mutating func changePace(_ sortie: Sortie) -> RadioCall? {
         let isRefused = pace == 4 && autopilot != nil && !mayRush(sortie)
         pace = pace == 1 ? 4 : pace == 4 && mayRush(sortie) ? 12 : 1
-        return isRefused ? RadioCall(text: "시간 12배 불가: 30 km 안에 적기가 있습니다", tone: .bad) : nil
+        return isRefused ? RadioCall(text: tr("시간 12배 불가: 30 km 안에 적기가 있습니다", "No ×12 time: an enemy is within 30 km"), tone: .bad) : nil
     }
 
     private func mayRush(_ sortie: Sortie) -> Bool { autopilot != nil && Autopilot.nearestEnemy(in: sortie) > Self.quietSky }

@@ -18,5 +18,7 @@ let package = Package(
         ),
         .executableTarget(name: "SoundCheck", dependencies: ["SkySound", "SkyCore"]),
         .executableTarget(name: "ThreeWars", dependencies: ["SkyCore", "SkySound"]),
+        // Makes Resources/Maps from published measurements. The game does not need it.
+        .executableTarget(name: "MapMaker", dependencies: ["SkyCore"]),
     ]
 )

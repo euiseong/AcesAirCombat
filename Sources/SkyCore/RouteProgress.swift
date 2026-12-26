@@ -6,6 +6,26 @@ extension Sortie {
     /// The present point is not one to pass: the player waits there until something is decided, or has arrived.
     public var staysAtNextPoint: Bool { nextPoint >= route.count - 1 || isWaitingPlace(nextPoint) }
 
+    /// Where to fly now: to the next point, or along with those to be guarded wherever they are.
+    public var aim: RoutePoint? { formation ?? (route.indices.contains(nextPoint) ? route[nextPoint] : nil) }
+
+    /// Those to be guarded, a little above them, while the way goes along with them.
+    public var formation: RoutePoint? {
+        guard route.indices.contains(nextPoint), route[nextPoint].kind == .objective, let ward else { return nil }
+        return RoutePoint(kind: .objective, name: tr("호위할 편대", "Formation to guard"), position: ward.position + Vec3(0, 500, 0))
+    }
+
+    /// Whether to go round that place instead of over it.
+    public var circlesAim: Bool {
+        guard route.indices.contains(nextPoint) else { return false }
+        // Over the assembly point only until the height is right.
+        if isGathering { return !isHighEnough }
+        return staysAtNextPoint || formation != nil
+    }
+
+    /// On the way to those who wait at the assembly point.
+    private var isGathering: Bool { !hasOpened && route.indices.contains(nextPoint) && route[nextPoint].kind == .assembly }
+
     /// The last place where a goal can be met is not done with before the goals are.
     private func isWaitingPlace(_ index: Int) -> Bool {
         route.indices.contains(index) && route[index].kind == .objective && !route[(index + 1)...].contains { $0.kind == .objective }
@@ -24,6 +44,11 @@ extension Sortie {
     }
 
     mutating func followRoute() {
-        while playerIsFlying, !staysAtNextPoint, route[nextPoint].isReached(by: player, over: battle.terrain) { nextPoint += 1 }
+        while playerIsFlying, !isGathering, route.indices.contains(nextPoint), route[nextPoint].isReached(by: player, over: battle.terrain) {
+            // As long as those to be stopped fly on, the way goes after them and not to the next place.
+            if let quarry { return follow(quarry) }
+            if staysAtNextPoint { return }
+            nextPoint += 1
+        }
     }
 }

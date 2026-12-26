@@ -10,11 +10,15 @@ if CommandLine.arguments.dropFirst().first == "sam" {
 }
 if CommandLine.arguments.dropFirst().first == "sorties" {
     let seed = CommandLine.arguments.count > 2 ? UInt64(CommandLine.arguments[2]) ?? 1 : 1
-    exit(SortieLab.run(seed: seed, only: CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "") { TheaterTerrain(theater: $0) } ? 0 : 1)
+    exit(SortieLab.run(seed: seed, only: CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "") { MappedTerrain.of($0) } ? 0 : 1)
 }
 
 if CommandLine.arguments.dropFirst().first == "matchups" {
     SortieLab.matchups(only: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "")
+    exit(0)
+}
+if CommandLine.arguments.dropFirst().first == "balance" {
+    Balance.run(seeds: CommandLine.arguments.count > 2 ? Int(CommandLine.arguments[2]) ?? 3 : 3, only: CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "")
     exit(0)
 }
 if CommandLine.arguments.dropFirst().first == "runway" {
@@ -49,8 +53,8 @@ func fly(_ model: inout FlightModel, seconds: Double, _ control: (FlightModel) -
 // `CoreCheck part pilots` runs one part only; scripts/check.sh runs them all side by side.
 let parts: [(name: String, run: () -> Void)] = [
     ("basics", basicChecks), ("weapons", runWeaponChecks), ("terrain", checkTerrain),
-    ("pilots", pilotChecks), ("situations", pilotSituationChecks), ("fights", fightChecks), ("roster", rosterChecks), ("missions", missionChecks),
-    ("ground", groundChecks), ("keyboard", keyboardChecks), ("route", routeChecks),
+    ("pilots", pilotChecks), ("situations", pilotSituationChecks), ("fights", fightChecks), ("roster", rosterChecks), ("turns", turnChecks), ("arcade", arcadeChecks), ("missions", missionChecks),
+    ("ground", groundChecks), ("keyboard", keyboardChecks), ("route", routeChecks), ("balance", balanceChecks),
 ]
 if CommandLine.arguments.dropFirst().first == "parts" {
     parts.forEach { print($0.name) }

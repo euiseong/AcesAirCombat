@@ -16,17 +16,24 @@ enum MapCheck {
             if ProcessInfo.processInfo.environment["CHECK_ALL"] != nil { faults.forEach { print("     \($0)") } }
             if !faults.isEmpty { isGood = false }
         }
+        let before = Language.current
+        defer { Language.current = before }
         let quick = Theater.allCases.flatMap { theater in
             Side.allCases.compactMap { side in Roster.fighters(era: theater.era, side: side).first { $0.spec.theater == theater }?.spec }
                 .flatMap { [Mission.skirmish(for: $0), Mission.freeFlight(for: $0)] }
         }
-        for theater in Theater.allCases {
-            let missions = (Mission.all + quick).filter { $0.theater == theater }
-            check("map \(theater.rawValue): in flight all names can be read", missions.flatMap(flightFaults))
-            check("map \(theater.rawValue): in the briefing all names can be read", missions.filter { !$0.orders.isEmpty }.flatMap(briefingFaults))
+        for language in Language.checked {
+            Language.current = language
+            for theater in Theater.allCases {
+                let missions = (Mission.all + quick).filter { $0.theater == theater }
+                check("\(language), map \(theater.rawValue): in flight all names can be read", missions.flatMap(flightFaults))
+                check("\(language), map \(theater.rawValue): in the briefing all names can be read", missions.filter { !$0.orders.isEmpty }.flatMap(briefingFaults))
+            }
+            check("\(language), map: covers no gauge, and small not the gunsight either", windows.flatMap(coveredFaults))
+            check("\(language), mirrors: neither the map nor a figure lies on one, in both cockpits", mirrorFaults())
+            check("\(language), flight: every line fits the room kept for it", lineFaults())
+            check("\(language), menus: every page can be read", MenuCheck.faults())
         }
-        check("map: covers no gauge, and small not the gunsight either", windows.flatMap(coveredFaults))
-        check("mirrors: neither the map nor a figure lies on one, in both cockpits", mirrorFaults())
         check("autopilot: only a hand on the stick takes it back", stickFaults())
         print(isGood ? "\nALL CHECKS PASSED" : "\nPROBLEMS FOUND")
         return isGood
@@ -35,7 +42,7 @@ enum MapCheck {
     // MARK: The paper
 
     private static func flightFaults(_ mission: Mission) -> [String] {
-        let terrain = Theaters.terrain(mission.theater), route = mission.route(from: .air, terrain: terrain), symbols = mission.mapSymbols(on: terrain)
+        let terrain = Countries.terrain(mission.region), route = mission.route(from: .air, terrain: terrain), symbols = mission.mapSymbols(on: terrain)
         var faults: [String] = []
         for window in windows {
             for (next, point) in route.enumerated() {
@@ -44,7 +51,7 @@ enum MapCheck {
                     let place = before + (point.position - before) * share
                     for size in [MapSize.small, .large] {
                         let map = FlightMap(size: size, symbols: symbols, route: route, next: next, side: mission.side, position: place,
-                                            velocity: Vec3(150, 0, 0), heading: 1, trail: [before, place], darkness: 0, status: "자동 조종   시간 12배")
+                                            velocity: Vec3(150, 0, 0), heading: 1, trail: [before, place], darkness: 0, status: tr("자동 조종   시간 12배", "Autopilot   Time ×12"))
                         var hud = HUDCanvas()
                         hud.size = window
                         map.paint(on: &hud)
@@ -60,7 +67,7 @@ enum MapCheck {
     }
 
     private static func briefingFaults(_ mission: Mission) -> [String] {
-        let map = MissionMap(mission, terrain: Theaters.terrain(mission.theater))
+        let map = MissionMap(mission, terrain: Countries.terrain(mission.region))
         return windows.flatMap { window -> [String] in
             var painter = MenuPainter(size: window, era: nil)
             let side = min(window.x * 0.34, window.y * 0.65), area = Area(window.x - side - 64, 150, side, side)
@@ -98,10 +105,10 @@ enum MapCheck {
     }
 
     private static func coveredFaults(_ window: SIMD2<Float>) -> [String] {
-        let mission = Mission.all[0], terrain = Theaters.terrain(mission.theater), route = mission.route(from: .air, terrain: terrain)
+        let mission = Mission.all[0], terrain = Countries.terrain(mission.region), route = mission.route(from: .air, terrain: terrain)
         let gauges = window.y - 2 * min(64, window.x / 20) - 18
         let loads = Era.allCases.flatMap { era in Side.allCases.flatMap { Roster.fighters(era: era, side: $0).flatMap(\.spec.missiles) } }
-        let missiles = window.x - 20 - (loads.map { Typesetter.width("\($0.missile.name) \($0.count)발", size: 14) }.max() ?? 0)
+        let missiles = window.x - 20 - (loads.flatMap { [CombatHUD.stock($0.missile, $0.count), CombatHUD.stock($0.missile, nil)] }.map { Typesetter.width($0, size: 14) }.max() ?? 0)
         return [MapSize.small, .large].flatMap { size -> [String] in
             let area = FlightMap(size: size, symbols: [], route: route, next: 0, side: mission.side, position: route[0].position, velocity: .zero,
                                  heading: 0, trail: [], darkness: 0, status: nil).area(in: window)
@@ -126,7 +133,7 @@ enum MapCheck {
     /// here.
     private static func mirrorFaults() -> [String] {
         var faults: [String] = []
-        let mission = Mission.all[0], terrain = Theaters.terrain(mission.theater)
+        let mission = Mission.all[0], terrain = Countries.terrain(mission.region)
         let route = mission.route(from: .air, terrain: terrain), symbols = mission.mapSymbols(on: terrain)
         for spec in Roster.all.map(\.spec) where !CockpitMirror.fitted(to: spec.id).isEmpty && Cockpits.has(spec.id) {
             for window in windows + [SIMD2(1_024, 768), SIMD2(1_280, 1_024)] {
@@ -144,11 +151,34 @@ enum MapCheck {
         return Area(place.x - width / 2, place.y - size * 0.8, width, size)
     }
 
-    private static let alarm = "미사일! 12시 방향  12.3 km", landing = "적 비행장에 착륙", ending = "임무 실패   H  비행 마치기"
+    // The longest of their kind.
+    private static var alarm: String { CombatHUD.alarm(hour: 12, distance: 12_345) }
+    private static var landing: String {
+        let landings = [tr("적 비행장에 착륙", "Enemy airfield"), tr("동체 착륙", "Belly landing"), tr("매끄러운 착륙", "Smooth landing"), tr("위험한 착륙", "Bad landing")]
+        return widest(landings + [SortieReport.Fate.bailedOut, .crashed, .shotDown].map(FlightSession.farewell))
+    }
+    private static var ending: String { widest([true, false].map(FlightSession.ending)) }
+    private static func widest(_ lines: [String]) -> String { lines.max { Typesetter.width($0, size: 20) < Typesetter.width($1, size: 20) }! }
+    private static var stallWord: String { tr("실속", "Stall") }
+
+    /// FlightSession and the checks above keep a fixed room for some lines, whatever the language.
+    private static func lineFaults() -> [String] {
+        let crafts = Roster.all.map(\.spec), advice = tr("활주로가 오른쪽에 있습니다 · 활주로 12.6 km · 고도 알맞음 · 265 km/h (권장 250)",
+                                                         "Runway is to the right · Runway 12.6 km · Height good · 265 km/h (best 250)")
+        let lines: [(String, Float, Float)] = [
+            (alarm, 22, 270), (FlightSession.ending(succeeded: true), 20, 250), (FlightSession.ending(succeeded: false), 20, 250), (tr("마우스 조종", "Mouse control"), 12, 90),
+            (stallWord, 26, 72), (stallWord, 22, 60), (advice, Notice.adviceSize, 596), (FlightSession.keys(fromAir: true, hasMissiles: true), Notice.keySize, 552),
+            (FlightSession.keys(fromAir: false, hasMissiles: true), Notice.keySize, 552), (tr("자동 조종   시간 12배", "Autopilot   Time ×12"), 13, 170),
+        ] + crafts.flatMap(\.missiles).flatMap { [CombatHUD.stock($0.missile, $0.count), CombatHUD.stock($0.missile, nil)] }.map { ($0, 14, 170) } + CombatHUD.reasons.map { ($0, 14, 170) }
+        return lines.compactMap { words, size, room in
+            let width = Typesetter.width(words, size: size)
+            return width > room ? "\"\(words)\" is \(Int(width)) wide in a room of \(Int(room))" : nil
+        }
+    }
 
     /// Five radio calls of a usual length, below the goal of a mission. `advice` as in `CombatHUD.callsTop`.
     private static func radio(under advice: Area? = nil) -> [Area] {
-        (0..<5).map { CombatHUD.callArea($0, words: 225, below: CombatHUD.callsTop(goals: 1, under: advice)) }
+        (0..<5).map { CombatHUD.callArea($0, words: Language.current == .korean ? 225 : 290, below: CombatHUD.callsTop(goals: 1, under: advice)) }
     }
 
     /// Names and ranges of all that a pilot of that aircraft may have for a target.
@@ -203,6 +233,8 @@ enum MapCheck {
         let labels = labels(for: spec)
         var few = readings
         (few.gear, few.flaps, few.brakes) = (0, 0, 0)
+        var endless = readings
+        endless.isEndless = true
 
         let shapes = CombatHUD.mirrorsAtRest(of: spec.id, in: window), glasses = shapes.map(\.box)
         let isWide = window.x > window.y * 1.5
@@ -218,7 +250,7 @@ enum MapCheck {
         // The large map lies over the mirrors as well, and there the heading may stand on the casing of one.
         for (paper, map) in [(nil, "no map"), (wall, "the map on the wall"), (large, "the large map")] as [(Area?, String)] {
             let figures = Figures(canvas: window, glasses: glasses, paper: paper)
-            for shown in [readings, few] {
+            for shown in [readings, few, endless] {
                 for verdict in [nil, ("임무 완수   H  비행 마치기", CombatHUD.good)] as [(String, SIMD4<Float>)?] {
                     var sides: [[String]] = []
                     for boost in [0, 1.0] {
@@ -277,7 +309,7 @@ enum MapCheck {
         let figures = Figures(canvas: window, glasses: glasses), advice = figures.advice, strip = Figures.strip(of: advice, in: window)
         for (shown, isHunted) in [(nil, true), (nil, false), (advice, true), (advice, false)] {
             let feet = figures.warnings(under: shown, isHunted: isHunted), middle = window.x / 2
-            let words = [room(alarm, size: 22, at: SIMD2(middle, feet.alarm)), room("실속", size: 22, at: SIMD2(middle, feet.stall)),
+            let words = [room(alarm, size: 22, at: SIMD2(middle, feet.alarm)), room(stallWord, size: 22, at: SIMD2(middle, feet.stall)),
                          room(landing, size: 32, at: SIMD2(middle, figures.title))]
             if words.contains(where: { word in glasses.contains(where: word.meets) }) { faults.append("a warning is written on a mirror") }
             if shown != nil, words.prefix(2).contains(where: strip.meets) { faults.append("a warning is written on the advice") }
@@ -336,7 +368,7 @@ enum MapCheck {
                     if glasses.contains(where: { $0.meets(lines[0]) }) { faults.append("the alarm in the simple cockpit is written on a mirror: \(state)") }
                     if glasses.contains(where: { $0.meets(lines[1]) }) { faults.append("the word for the landing in the simple cockpit is written on a mirror: \(state)") }
                     if shown.contains(where: lines[0].meets) { faults.append("the alarm in the simple cockpit is written on the keys or the advice: \(state)") }
-                    if shown.contains(where: room("실속", size: 26, at: SIMD2(sight.x, sight.y + stall)).meets) { faults.append("the word for a stall is written on the keys or the advice: \(state)") }
+                    if shown.contains(where: room(stallWord, size: 26, at: SIMD2(sight.x, sight.y + stall)).meets) { faults.append("the word for a stall is written on the keys or the advice: \(state)") }
                     // In a stall the alarm keeps off that word too. Both strips show only in the first seconds of a start
                     // from the ground, where nobody shoots.
                     for few in shown.isEmpty ? [[]] : shown.map({ [$0] }) {
@@ -363,13 +395,13 @@ enum MapCheck {
 
     private static func stickFaults() -> [String] {
         let fighter = Roster.fighters(era: .ww2, side: .unitedStates)[0].spec, mission = Mission.freeFlight(for: fighter)
-        let sortie = Sortie(mission, fighter: fighter, terrain: Theaters.terrain(mission.theater), seed: 1)
+        let sortie = Sortie(mission, fighter: fighter, terrain: Countries.terrain(mission.region), seed: 1)
         var navigator = Navigator(sortie, mission: mission), pilot = PilotInput(), faults: [String] = []
         func expect(_ status: String?, after deed: String) {
             _ = navigator.keepWatch(sortie, pilot: &pilot)
             if navigator.status != status { faults.append("after \(deed) it says \(navigator.status ?? "nothing")") }
         }
-        let isOn = "자동 조종   시간 4배"
+        let isOn = tr("자동 조종   시간 4배", "Autopilot   Time ×4")
         pilot.steer(SIMD2(0.1, 0.9))
         _ = navigator.toggleAutopilot(sortie, pilot: &pilot)
         navigator.changePace(sortie)

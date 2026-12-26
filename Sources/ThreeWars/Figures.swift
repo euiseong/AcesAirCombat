@@ -7,6 +7,8 @@ import SkyCore
 /// power and climb at the right one.
 struct Figures {
     static let color = SIMD4<Float>(1.0, 0.87, 0.36, 0.96)
+    /// The load, when the wing gives all it has: pulling harder is of no use.
+    static let limit = SIMD4<Float>(1.0, 0.60, 0.22, 0.96)
     /// What the three lines in the upper right corner take. Whatever else stands there begins so much lower.
     static let corner: Float = 82
 
@@ -102,25 +104,29 @@ struct Figures {
         hud.text("\(Self.grouped(Int(height))) m", at: SIMD2(edge, 36), size: 19, color: ink, align: .right)
         hud.text("\(Self.grouped(Int((r.airspeed * 3.6).rounded()))) km/h", at: SIMD2(edge, 60), size: 19, color: r.isStalling ? alarm : ink, align: .right)
         hud.text(String(format: "%.1f G", abs(r.loadFactor) < 0.05 ? 0 : r.loadFactor), at: SIMD2(edge, 84), size: 19,
-                 color: r.loadFactor > r.maxLoadFactor || r.loadFactor < -3 ? alarm : ink, align: .right)
+                 color: r.loadFactor > r.maxLoadFactor || r.loadFactor < -3 ? alarm : r.isAtLimit ? Self.limit : ink, align: .right)
 
         var left: [(String, SIMD4<Float>)] = []
-        if let rounds = r.rounds { left.append(("기총 \(Self.grouped(rounds))발", rounds == 0 ? alarm : ink)) }
-        left.append(("연료 \(Int((r.fuel * 100).rounded()))%", r.fuel < 0.15 ? alarm : ink))
+        if r.isEndless {
+            left += [r.rounds == nil ? nil : tr("기총", "Guns"), tr("연료", "Fuel")].compactMap { $0 }.map { ("\($0) \(CombatHUD.endless)", ink) }
+        } else {
+            if let rounds = r.rounds { left.append((tr("기총 \(Self.grouped(rounds))발", "Guns \(Self.grouped(rounds))"), rounds == 0 ? alarm : ink)) }
+            left.append((tr("연료", "Fuel") + " \(Int((r.fuel * 100).rounded()))%", r.fuel < 0.15 ? alarm : ink))
+        }
         var state: [String] = []
-        if r.gear > 0.01 { state.append(r.gear > 0.99 ? "착륙장치 내림" : "착륙장치 작동 중") }
-        if r.flaps > 0.01 { state.append("플랩 \(Int((r.flaps * 100).rounded()))%") }
+        if r.gear > 0.01 { state.append(r.gear > 0.99 ? tr("착륙장치 내림", "Gear down") : tr("착륙장치 작동 중", "Gear moving")) }
+        if r.flaps > 0.01 { state.append(tr("플랩", "Flaps") + " \(Int((r.flaps * 100).rounded()))%") }
         if r.isOnWheels {
-            if r.brakes > 0.01 { state.append("바퀴 브레이크") }
+            if r.brakes > 0.01 { state.append(tr("바퀴 브레이크", "Wheel brakes")) }
         } else if r.airbrake > 0.01 {
-            state.append("에어브레이크")
+            state.append(tr("에어브레이크", "Airbrake"))
         }
         if !state.isEmpty { left.append((state.joined(separator: " · "), ink)) }
 
         // Power, more of it, climb and the end of the mission.
         let climb = abs(r.verticalSpeed) < 0.05 ? 0 : r.verticalSpeed
-        let power = ("출력 \(Int((r.throttle * 100).rounded()))%", ink), more = (r.boostWord, SIMD4<Float>(1.0, 0.60, 0.22, 0.96))
-        let rest = [(String(format: "상승 %+.1f m/s", climb), ink)], end = [verdict].compactMap { $0 }
+        let power = (tr("출력", "Power") + " \(Int((r.throttle * 100).rounded()))%", ink), more = (r.boostWord, Self.limit)
+        let rest = [(String(format: tr("상승 %+.1f m/s", "Climb %+.1f m/s"), climb), ink)], end = [verdict].compactMap { $0 }
         let now = [power] + (r.boost > 0.01 ? [more] : []) + rest
         var others = [headingArea, Area(edge - 130, 16, 130, 74)]
         // Where a mirror and the map leave no room at the right edge, these lines stand under the ones at the left: the

@@ -20,7 +20,7 @@ enum RunwayLab {
     static func run(only filter: String, stopsAtOpening: Bool) {
         setvbuf(stdout, nil, _IOLBF, 0)
         for mission in Mission.all {
-            let terrain = TheaterTerrain(theater: mission.theater)
+            let terrain = MappedTerrain.of(mission.region)
             for spec in Roster.fighters(era: mission.theater.era, side: mission.side).map(\.spec)
             where spec.theater == mission.theater && (filter.isEmpty || mission.id.contains(filter) || spec.id == filter) {
                 let flight = fly(mission, spec, on: terrain, stopsAtOpening: stopsAtOpening), report = flight.sortie.report

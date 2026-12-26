@@ -39,6 +39,7 @@ struct FlightSession {
     private var effects = Effects()
     private var gauges: CockpitGauges
     private var calls: [(call: RadioCall, time: Double)] = []
+    private var turnHelp = TurnHelp()
     private var pending = 0.0
     private var clock = 0.0                 // s of real time in this sortie
     private var frameTime = 1.0 / 60
@@ -55,9 +56,9 @@ struct FlightSession {
     init(_ mission: Mission, fighter: AircraftSpec, settings: Settings, start: SortieStart = .air, autopilot: Bool = false, seed: UInt64) {
         self.mission = mission
         self.settings = settings
-        sortie = Sortie(mission, fighter: fighter, terrain: Theaters.terrain(mission.theater), skillShift: settings.difficulty.skillShift,
+        sortie = Sortie(mission, fighter: fighter, terrain: Countries.terrain(mission.region), skillShift: settings.difficulty.skillShift,
                         playerDamageScale: settings.difficulty == .easy ? 0.45 : 1, stallAssist: settings.difficulty != .hard,
-                        autopilot: autopilot, start: start, seed: seed)
+                        isArcade: settings.isArcade, autopilot: autopilot, start: start, seed: seed)
         navigator = Navigator(sortie, mission: mission)
         sight = LeadSight(guns: fighter.guns)
         ears = Listener(position: sortie.player.position, velocity: sortie.player.velocity, attitude: sortie.player.attitude)
@@ -71,17 +72,17 @@ struct FlightSession {
         before = Self.poses(sortie.battle)
         target = nearest(within: 60_000)
         if !mission.orders.isEmpty, sortie.hasOpened {
-            calls.append((RadioCall(text: mission.goals.isEmpty ? mission.orders : "임무 개시", tone: .neutral), 0))
+            calls.append((RadioCall(text: mission.goals.isEmpty ? mission.orders : tr("임무 개시", "Begin the mission"), tone: .neutral), 0))
         }
         noteCalls()
     }
 
     /// For test pictures of the plain sky and panel.
     init(options: LaunchOptions) {
-        let theater: Theater = options.theater ?? (options.era == .korea ? .korea : options.era == .vietnam ? .vietnam : .europe)
+        let theater: Theater = options.region?.theater ?? options.theater ?? (options.era == .korea ? .korea : options.era == .vietnam ? .vietnam : .europe)
         let crafts = Roster.fighters(era: theater.era, side: .unitedStates) + Roster.fighters(era: theater.era, side: .opponent)
         let spec = (crafts.first { $0.spec.id == options.fighter } ?? crafts.first { $0.spec.theater == theater } ?? crafts[0]).spec
-        self.init(.trial(for: spec, altitude: options.altitude, heading: options.heading), fighter: spec, settings: Settings(), seed: 1)
+        self.init(.trial(for: spec, altitude: options.altitude, heading: options.heading, over: options.region, at: options.place), fighter: spec, settings: Settings(), seed: 1)
         sortie.tilt(pitch: options.pitch.radians, bank: options.bank.radians)
         gauges = CockpitGauges(sortie.player)
         before = Self.poses(sortie.battle)
@@ -125,6 +126,7 @@ struct FlightSession {
         navigator.note(sortie.player.position)
         keepTarget()
         tire(elapsed)
+        if settings.difficulty != .hard { say(turnHelp.update(sortie, controls: pilot.controls, dt: elapsed)) }
         if settings.difficulty != .hard { help.update(sortie, controls: pilot.controls, nextFlaps: pilot.nextFlaps, pull: settings.pullIsUpArrow ? "↑" : "↓") }
         if sortie.isComplete { leave() }
         if !sortie.playerIsFlying {
@@ -176,7 +178,7 @@ struct FlightSession {
             case .autopilot: say(navigator.toggleAutopilot(sortie, pilot: &pilot))
             case .nextWaypoint:
                 sortie.chooseNextPoint()
-                if !sortie.route.isEmpty { say(RadioCall(text: "다음 지점: \(sortie.route[sortie.nextPoint].name)", tone: .neutral)) }
+                if !sortie.route.isEmpty { say(RadioCall(text: tr("다음 지점: ", "Next point: ") + sortie.route[sortie.nextPoint].name, tone: .neutral)) }
             case .dragChute: throwsChute = true
             case .changeSpeed: say(navigator.changePace(sortie))
             case .eject: ejects = true
@@ -192,14 +194,32 @@ struct FlightSession {
         sortie.clearCalls()
     }
 
+    /// The line that says the mission is decided.
+    static func ending(succeeded: Bool) -> String {
+        (succeeded ? tr("임무 완수", "Mission done") : tr("임무 실패", "Mission failed")) + tr("   H  비행 마치기", "   H  Finish")
+    }
+
     private mutating func askToLeave() {
         let isDecided = sortie.report.goals.allSatisfy { $0.status != .open }
         if isDecided || clock - askedToLeave < 4 {
             leave()
         } else {
             askedToLeave = clock
-            calls.append((RadioCall(text: "아직 임무가 끝나지 않았습니다. 포기하려면 H를 한 번 더 누르십시오", tone: .bad), clock))
+            calls.append((RadioCall(text: tr("아직 임무가 끝나지 않았습니다. 포기하려면 H를 한 번 더 누르십시오", "The mission is not over. Press H again to give up"), tone: .bad), clock))
         }
+    }
+
+    /// The large word for a flight that is over in the air.
+    static func farewell(_ fate: SortieReport.Fate) -> String {
+        fate == .bailedOut ? tr("탈출했습니다", "Bailed out") : fate == .crashed ? tr("추락했습니다", "Crashed") : tr("격추되었습니다", "Shot down")
+    }
+
+    /// The keys to begin with.
+    static func keys(fromAir: Bool, hasMissiles: Bool) -> String {
+        let weapons = [tr("스페이스 기총", "Space guns"), hasMissiles ? tr("엔터 미사일", "Enter missile") : nil, tr("T 표적", "T target")]
+        let ground = [tr("A D 방향타", "A D rudder"), tr("F 플랩", "F flaps"), tr("G 바퀴", "G wheels"), tr("B 브레이크", "B brakes")]
+        let keys = [tr("방향키 조종", "Arrows fly"), tr("W S 출력", "W S power")] + (fromAir ? weapons : ground) + [tr("esc 조작법", "esc controls")]
+        return keys.compactMap { $0 }.joined(separator: "    ")
     }
 
     mutating func look(_ mode: CameraRig.Mode) { rig.mode = mode }
@@ -262,7 +282,9 @@ struct FlightSession {
         let push = load > 5.5 ? (load - 5.5) / 16 : load < -2 ? (-load - 2) / 8 : -0.30
         strain = (strain + push * dt).clamped(0, 1)
         let readout = sortie.player.flight.readout
-        shake = max(shake, 0.35 * readout.separation, 0.10 * smoothstep(load, edge0: 5, edge1: 8), rumble)
+        // The wing buffets before it stalls, and says that pulling harder is of no use.
+        let buffet = 0.12 * smoothstep(abs(readout.wingUse), edge0: 0.86, edge1: 0.98) * smoothstep(readout.indicatedAirspeed, edge0: 30, edge1: 60)
+        shake = max(shake, 0.35 * readout.separation, 0.10 * smoothstep(load, edge0: 5, edge1: 8), buffet, rumble)
     }
 
     /// The seat shakes on the ground: a little on a runway, more on grass, hard on the belly.
@@ -335,7 +357,7 @@ struct FlightSession {
         paintHUD(on: &frame.hud, camera: camera, own: own, mirrors: mirrors, positions: poses.map(\.position), inCockpit: sitsInCockpit, era: era,
                  arrow: &arrow)
         self.arrow = arrow
-        if map != .off { frame.map = Charts.sheet(of: mission.theater) }
+        if map != .off { frame.map = Charts.sheet(of: mission.region) }
         return frame
     }
 
@@ -366,7 +388,8 @@ struct FlightSession {
         var readings = PanelReadings(me.flight)
         if let era { readings.era = era }
         readings.rounds = me.roundsLeft.isEmpty ? nil : me.roundsLeft.reduce(0, +)
-        let combat = CombatHUD(camera: camera, era: readings.era, difficulty: settings.difficulty)
+        readings.isEndless = battle.hasArcadeHelp(me.id)
+        let combat = CombatHUD(camera: camera, era: readings.era, difficulty: settings.difficulty, isArcade: readings.isEndless)
         var paper: Area?, textsUnderMap = 0
         var drop: Float = 0     // of the lines below the compass, to make room for a mirror
         var glasses: [Outline] = []     // the mirrors right now
@@ -389,7 +412,7 @@ struct FlightSession {
         let title = simd_length(me.velocity) < 5 && [.landed, .forcedDown].contains(sortie.report.fate) ? sortie.report.landingTitle : nil
         // The mission is decided, and the pilot may end the flight.
         let isDecided = !sortie.report.goals.isEmpty && sortie.playerIsFlying && sortie.report.goals.allSatisfy { $0.status != .open }
-        let verdict = ("\(sortie.report.succeeded ? "임무 완수" : "임무 실패")   H  비행 마치기", sortie.report.succeeded ? CombatHUD.good : CombatHUD.warning)
+        let verdict = (Self.ending(succeeded: sortie.report.succeeded), sortie.report.succeeded ? CombatHUD.good : CombatHUD.warning)
         var strips: (foot: Float, isLow: Bool) { MirrorPainter.strips(in: hud.size, drop: drop, clear: still) }
         // Over the simple cockpit the lines in the middle stand below the others there, and clear of the mirrors.
         func middle(_ base: Float, half: Float, size: Float, texts: [Area]) -> SIMD2<Float> {
@@ -415,13 +438,12 @@ struct FlightSession {
             guard title == nil, let line = help.line else { return nil }
             let place = sheetFoot.map { SIMD2(hud.center.x, $0) }
                 ?? (inCockpit ? figures.advicePlace(beside: left) : SIMD2(hud.center.x, strips.foot + 36))
-            return Notice(text: line, place: place, half: Float(line.count) * 5.2 + 14, isAdvice: true)
+            return Notice(text: line, place: place, half: Typesetter.width(line, size: Notice.adviceSize) / 2 + 14, isAdvice: true)
         }
         func hint() -> Notice? {
             guard clock < 9, sortie.playerIsFlying, !mission.goals.isEmpty || sortie.start != .air, !isLarge else { return nil }
-            let weapons = "    스페이스 기총" + (me.spec.missiles.isEmpty ? "" : "    엔터 미사일") + "    T 표적"
-            let text = "방향키 조종    W S 출력" + (sortie.start == .air ? weapons : "    A D 방향타    F 플랩    G 바퀴    B 브레이크") + "    esc 조작법"
-            return Notice(text: text, place: SIMD2(hud.center.x, inCockpit ? hud.size.y - 24 : strips.foot), half: Float(text.count) * 5)
+            let text = Self.keys(fromAir: sortie.start == .air, hasMissiles: !me.spec.missiles.isEmpty)
+            return Notice(text: text, place: SIMD2(hud.center.x, inCockpit ? hud.size.y - 24 : strips.foot), half: Typesetter.width(text, size: Notice.keySize) / 2 + 14)
         }
         /// The word that ends the flight on the ground: its foot, and its width to each side.
         func titlePlace(_ title: String) -> (foot: SIMD2<Float>, half: Float) {
@@ -518,7 +540,7 @@ struct FlightSession {
                              chart: chart, inCockpit: inCockpit)
             textsUnderMap = hud.texts.count
             if inCockpit, readings.isStalling, settings.difficulty != .hard {
-                hud.text("실속", at: SIMD2(hud.center.x, warnings.stall), size: 22, color: CombatHUD.warning, align: .center)
+                hud.text(tr("실속", "Stall"), at: SIMD2(hud.center.x, warnings.stall), size: 22, color: CombatHUD.warning, align: .center)
             }
             combat.paintThreats(battle, me: me, position: positions[me.id], clock: clock, at: alarm, on: &hud)
             combat.paintDamage(me, top: damageTop, bottom: inCockpit ? hud.size.y - 34 : InstrumentPanel.statusTop(readings, in: hud.size) - 6,
@@ -531,14 +553,13 @@ struct FlightSession {
                     hud.circle(stick, radius: 6, width: 1.5, color: CombatHUD.plain * SIMD4(1, 1, 1, 0.8))
                 }
                 // Over the simple cockpit the advice stands in this place on the large map.
-                if inCockpit || !isLarge { hud.text("마우스 조종", at: line(112), size: 12, color: CombatHUD.plain, align: align) }
+                if inCockpit || !isLarge { hud.text(tr("마우스 조종", "Mouse control"), at: line(112), size: 12, color: CombatHUD.plain, align: align) }
             }
             if let status = navigator.status, !isLarge {
                 hud.text(status, at: line(92), size: 13, color: CombatHUD.good * SIMD4(1, 1, 1, 0.85), align: align)
             }
         } else {
-            let word = sortie.report.fate == .bailedOut ? "탈출했습니다" : sortie.report.fate == .crashed ? "추락했습니다" : "격추되었습니다"
-            hud.text(word, at: SIMD2(hud.center.x, inCockpit ? figures.title : hud.center.y - 120), size: 32, color: CombatHUD.warning, align: .center)
+            hud.text(Self.farewell(sortie.report.fate), at: SIMD2(hud.center.x, inCockpit ? figures.title : hud.center.y - 120), size: 32, color: CombatHUD.warning, align: .center)
         }
         combat.paintGoals(sortie.report, mission: mission, on: &hud)
         combat.paintCalls(calls, now: clock, below: callsTop, on: &hud)
@@ -557,16 +578,16 @@ struct FlightSession {
         guard map != .off, sortie.route.indices.contains(sortie.nextPoint) else { return nil }
         return FlightMap(size: map, symbols: navigator.symbols, route: sortie.route, next: sortie.nextPoint, side: mission.side,
                          position: position, velocity: sortie.player.velocity, heading: heading, trail: navigator.trail,
-                         darkness: mission.darkness, status: navigator.status, place: wall)
+                         darkness: mission.darkness, status: navigator.status, place: wall, formation: sortie.formation)
     }
 
     /// The marks towards the next point, and the map over everything painted so far. Whatever matters more comes after it.
     /// Returns the place of the map if it is open.
     private func paintWay(on hud: inout HUDCanvas, combat: CombatHUD, position: Vec3, heading: Double, glass: Area?, taken: [Area],
                           closed: [Area], chart: FlightMap?, inCockpit: Bool) -> Area? {
-        guard sortie.route.indices.contains(sortie.nextPoint) else { return nil }
+        guard let aim = sortie.aim else { return nil }
         if settings.difficulty != .hard {
-            let marks = RouteMarks(point: sortie.route[sortie.nextPoint], position: position)
+            let marks = RouteMarks(point: aim, position: position)
             if !inCockpit { marks.paintCompass(heading: heading, on: &hud) }     // the real one has no such tape
             // The field he is standing on needs no flag.
             if marks.point.kind != .takeOff { marks.paintHorizon(combat, glass: glass, taken: taken, closed: closed, on: &hud) }
@@ -578,7 +599,9 @@ struct FlightSession {
 }
 
 /// A line of words on a dark strip in the middle of the picture.
-private struct Notice {
+struct Notice {
+    static let adviceSize: Float = 15.5, keySize: Float = 14
+
     let text: String
     let place: SIMD2<Float>     // of the words, in the middle of their foot
     let half: Float             // width of the strip to each side
@@ -588,6 +611,6 @@ private struct Notice {
 
     func paint(on hud: inout HUDCanvas) {
         hud.box(area.origin, area.extent, color: SIMD4(0.01, 0.012, 0.016, 0.55))
-        hud.text(text, at: place, size: isAdvice ? 15.5 : 14, color: isAdvice ? CombatHUD.good : CombatHUD.plain, align: .center)
+        hud.text(text, at: place, size: isAdvice ? Self.adviceSize : Self.keySize, color: isAdvice ? CombatHUD.good : CombatHUD.plain, align: .center)
     }
 }

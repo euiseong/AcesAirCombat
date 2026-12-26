@@ -3,14 +3,18 @@ import Foundation
 import simd
 import SkyCore
 
-/// Checks of the ground in every theater. Called from main.swift before the summary.
+/// Checks of the ground in every region.
 func checkTerrain() {
-    for theater in Theater.allCases {
-        let name = theater.rawValue
+    check("terrain: every region has its map", MapFolder.missing.isEmpty, MapFolder.missing.map(\.rawValue).joined(separator: ", "))
+    guard MapFolder.missing.isEmpty else { return }
+    checkPlaces()
+    checkRivers()
+    for region in Region.allCases {
+        let name = region.rawValue
         let start = DispatchTime.now().uptimeNanoseconds
-        let terrain = TheaterTerrain(theater: theater)
+        let terrain = MappedTerrain(reading: region)
         let setup = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
-        let again = TheaterTerrain(theater: theater)
+        let again = MappedTerrain(reading: region)
         var random = SeededRandom(seed: 7)
         func anywhere(_ reach: Double) -> SIMD2<Double> {
             SIMD2(.random(in: -reach...reach, using: &random), .random(in: -reach...reach, using: &random))
@@ -92,11 +96,16 @@ func checkTerrain() {
         check("terrain \(name): the drawn mesh follows the ground", gap < 3 && total / Double(samples) < 0.10,
               "mean \(String(format: "%.3f", total / Double(samples))) m, worst \(text(gap)) m")
 
-        // Airfields.
-        for side in Side.allCases {
-            let count = terrain.airfields.filter { $0.side == side }.count
-            check("terrain \(name): \(side.rawValue) has two to four airfields", (2...4).contains(count), "\(count)")
+        // Airfields: one at least for everybody who flies here, and the real ones where they were.
+        let plans = AirfieldPlan.plans(for: region)
+        let flown = Set(Mission.all.filter { $0.region == region }.map(\.side)).union(Theater.allCases.contains { $0.home == region } ? Side.allCases : [])
+        let homeless = flown.filter { side in !terrain.airfields.contains { $0.side == side } }
+        check("terrain \(name): whoever flies here has an airfield", homeless.isEmpty && plans.count == terrain.airfields.count, "\(terrain.airfields.count) airfields")
+        let strays = zip(plans, terrain.airfields).compactMap { plan, field -> String? in
+            let away = simd_distance(region.place(latitude: plan.latitude, longitude: plan.longitude), SIMD2(field.center.x, field.center.z))
+            return away > (plan.isInvented ? 14_000 : 3_100) ? "\(field.name) \(Int(away)) m" : nil
         }
+        check("terrain \(name): airfields lie where they were", strays.isEmpty, strays.joined(separator: ", "))
         var level = true, dry = true, runway = true, gentle = 0.0, inside = true
         for field in terrain.airfields {
             let s = sin(field.heading), c = cos(field.heading)
@@ -140,4 +149,79 @@ func checkTerrain() {
         let cost = Double(DispatchTime.now().uptimeNanoseconds - clock) / Double(calls)
         check("terrain \(name): height() is fast", cost < 1_000 && sum.isFinite, "\(text(cost)) ns per call, set up in \(text(setup)) ms")
     }
+}
+
+/// Large rivers run from one place to the other without a gap. Bridges and weirs once cut them to pieces.
+private func checkRivers() {
+    typealias Point = (latitude: Double, longitude: Double)
+    let rivers: [(region: Region, name: String, from: Point, to: Point)] = [
+        (.ruhr, "Rhine", (50.82, 7.00), (51.827, 6.25)), (.ardennes, "Rhine", (50.579, 7.240), (50.941, 6.966)), (.normandy, "Seine", (49.525, 0.725), (49.43, 0.23)),
+        (.harz, "Elbe", (52.13, 11.645), (52.54, 11.98)), (.yalu, "Yalu", (40.35, 124.735), (39.95, 124.30)), (.suwon, "Han River", (37.53, 127.26), (37.63, 126.70)),
+        (.hanoi, "Red River", (21.296, 105.435), (20.639, 106.032)), (.thanhHoa, "Ma River", (19.840, 105.793), (19.79, 105.92)), (.kanto, "Tone", (35.88, 140.30), (35.75, 140.80)),
+    ]
+    var gaps: [String] = []
+    for river in rivers {
+        let terrain = MappedTerrain.of(river.region), step = 40.0
+        let from = river.region.place(latitude: river.from.latitude, longitude: river.from.longitude)
+        let to = river.region.place(latitude: river.to.latitude, longitude: river.to.longitude)
+        func isWet(_ cell: SIMD2<Int32>) -> Bool { terrain.relief(x: Double(cell.x) * step, z: Double(cell.y) * step).depth > 0 }
+        /// The water nearest to a place that is only roughly known.
+        func water(near place: SIMD2<Double>) -> SIMD2<Int32>? {
+            let middle = SIMD2<Int32>(Int32(place.x / step), Int32(place.y / step))
+            for ring in Int32(0)...40 {
+                for x in -ring...ring { for z in -ring...ring where max(abs(x), abs(z)) == ring && isWet(middle &+ SIMD2(x, z)) { return middle &+ SIMD2(x, z) } }
+            }
+            return nil
+        }
+        guard let start = water(near: from), let end = water(near: to) else { gaps.append("\(river.region): no \(river.name)"); continue }
+        // Along the water, not further from the straight way than a bend of the river.
+        let low = simd_min(from, to) - 15_000, high = simd_max(from, to) + 15_000
+        var seen: Set<SIMD2<Int32>> = [start], open = [start], nearest = Double.infinity
+        while let cell = open.popLast(), !seen.contains(end) {
+            nearest = min(nearest, simd_distance(SIMD2(Double(cell.x), Double(cell.y)), SIMD2(Double(end.x), Double(end.y))) * step)
+            for x in Int32(-1)...1 {
+                for z in Int32(-1)...1 {
+                    let next = cell &+ SIMD2(x, z), place = SIMD2(Double(next.x), Double(next.y)) * step
+                    guard !seen.contains(next), all(place .> low), all(place .< high), isWet(next) else { continue }
+                    seen.insert(next)
+                    open.append(next)
+                }
+            }
+        }
+        if !seen.contains(end) { gaps.append("\(river.region): the \(river.name) stops \(Int(nearest / 1_000)) km short") }
+    }
+    check("terrain: large rivers have no gaps", gaps.isEmpty, gaps.joined(separator: ", "))
+}
+
+/// Summits as high as they are, towns on dry ground, bays and rivers wet: the maps show the right country the right way round.
+private func checkPlaces() {
+    // Metres above the sea, from general knowledge, not from the measurements the maps were made of.
+    let summits: [(region: Region, name: String, height: Double)] = [
+        (.harz, "Brocken", 1_141), (.kanto, "Mount Fuji", 3_776), (.kanto, "Mount Amagi", 1_406), (.suwon, "Mount Pukhan", 836),
+        (.suwon, "Mount Kwanak", 632), (.suwon, "Mount Hwaak", 1_468), (.hanoi, "Ba Vi", 1_296), (.hanoi, "Tam Dao", 1_591), (.ardennes, "Signal de Botrange", 694),
+        (.rabaul, "The Mother", 688), (.marianas, "Mount Tapochau", 474), (.ruhr, "Nordhelle", 663), (.normandy, "Mont Pinçon", 362), (.okinawa, "Mount Yonaha", 503),
+    ]
+    Language.current = .english
+    defer { Language.current = .korean }
+    var wrong: [String] = [], dry: [String] = [], wet: [String] = [], far: [String] = []
+    for region in Region.allCases {
+        let terrain = MappedTerrain.of(region), landmarks = Landmark.all(in: terrain)
+        for summit in summits where summit.region == region {
+            guard let found = landmarks.first(where: { $0.name == summit.name }) else { wrong.append("\(summit.name) is missing"); continue }
+            // The measurements, 90 m apart, take the tip off a sharp one.
+            if abs(found.position.y - summit.height) > 25 + 0.06 * summit.height { wrong.append("\(summit.name) \(Int(found.position.y)) m, not \(Int(summit.height))") }
+        }
+        for landmark in landmarks {
+            let place = landmark.position, ground = terrain.relief(x: place.x, z: place.z)
+            if max(abs(place.x), abs(place.z)) > 100_000 { far.append("\(region): \(landmark.name)") }
+            switch landmark.kind {
+            case .town, .peak, .island: if ground.depth > 0 { wet.append("\(region): \(landmark.name)") }
+            case .bay, .riverMouth, .river: if ground.depth <= 0 { dry.append("\(region): \(landmark.name)") }
+            }
+        }
+    }
+    check("terrain: summits are as high as they are", wrong.isEmpty, wrong.joined(separator: ", "))
+    check("terrain: towns, peaks and islands are dry", wet.isEmpty, wet.joined(separator: ", "))
+    check("terrain: bays, rivers and their mouths are wet", dry.isEmpty, dry.joined(separator: ", "))
+    check("terrain: every named place is on the map", far.isEmpty, far.joined(separator: ", "))
 }

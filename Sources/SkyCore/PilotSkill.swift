@@ -26,9 +26,9 @@ public struct PilotSkill: Sendable {
     /// How well the pilot judges speed and height, and knows the manoeuvres that trade them, 0...1.
     public var energySense: Double
 
-    /// 0 is a pilot fresh from training, 1 an ace.
+    /// 0 is a pilot fresh from training, 1 an ace. Below 0 is one who should not be here yet, for the easy setting.
     public init(level: Double) {
-        let t = level.clamped(0, 1)
+        let t = level.clamped(-0.25, 1)
         reaction = lerp(0.9, 0.2, t)
         handLag = lerp(0.20, 0.05, t)
         gUse = lerp(0.5, 0.98, t)
@@ -39,7 +39,7 @@ public struct PilotSkill: Sendable {
         awareness = lerp(0.2, 1, t)
         eyesight = lerp(500, 900, t)
         memory = lerp(4, 14, t)
-        energySense = lerp(0.1, 1, t)
+        energySense = max(lerp(0.1, 1, t), 0)
     }
 
     public static let novice = PilotSkill(level: 0)

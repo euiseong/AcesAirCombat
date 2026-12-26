@@ -130,19 +130,10 @@ func checkRealBattles() {
     }
 
     // A minute of a real fight for each era, with every sound it brings. The computer flies for the player,
-    // and the sound sets in with the first hit or missile. The seeds are ones where more follow.
-    for (id, seed) in [("p51d", 12), ("f86f", 13), ("f4e", 11)] as [(String, UInt64)] {
+    // and the sound sets in with the first hit or missile.
+    for id in ["p51d", "f86f", "f4e"] {
         guard let spec = Roster.aircraft(id)?.spec else { check("\(id) exists", false); continue }
-        var sortie = Sortie(Mission.skirmish(for: spec), fighter: spec, terrain: OpenSea(theater: spec.theater), autopilot: true, seed: seed)
-        func isQuiet() -> Bool {
-            !sortie.battle.events.contains {
-                switch $0 {
-                case .shellHit, .missileLaunched: return true
-                default: return false
-                }
-            }
-        }
-        for _ in 0..<(240 * 120) where isQuiet() { sortie.step(player: PilotCommand()) }
+        guard var sortie = fight(for: spec) else { check("somebody fights the \(spec.name)", false); continue }
         var stage = SoundStage()
         for _ in 0..<(60 * 60) {
             stage.advance {
@@ -161,4 +152,29 @@ func checkRealBattles() {
         check("and it was a fight", stage.gunfire >= 60 || stage.cues.count >= 3,
               "guns heard in \(stage.gunfire) of 3600 pictures, \(stage.cues.count) one-time sounds")
     }
+}
+
+/// A quick fight at its first hit or missile, one of those in which more than that follows within a minute.
+private func fight(for spec: AircraftSpec) -> Sortie? {
+    func shots(_ sortie: Sortie) -> Int {
+        sortie.battle.events.reduce(0) { sum, event in
+            switch event {
+            case .shellHit: return sum + 1
+            case .missileLaunched: return sum + 4
+            default: return sum
+            }
+        }
+    }
+    for seed in 11...22 as ClosedRange<UInt64> {
+        var sortie = Sortie(Mission.skirmish(for: spec), fighter: spec, terrain: OpenSea(theater: spec.theater), autopilot: true, seed: seed)
+        for _ in 0..<(240 * 120) where shots(sortie) == 0 { sortie.step(player: PilotCommand()) }
+        guard shots(sortie) > 0 else { continue }
+        var rest = sortie, later = 0
+        for _ in 0..<(60 * 120) where later < 12 {
+            rest.step(player: PilotCommand())
+            later += shots(rest)
+        }
+        if later >= 12 { return sortie }
+    }
+    return nil
 }

@@ -22,7 +22,7 @@ struct FieldTrial {
     }
 
     let spec: AircraftSpec
-    let terrain: TheaterTerrain
+    let terrain: MappedTerrain
     let helps: Bool
     /// Flies with keys that are either down or up, as most players do.
     var usesKeys = false
@@ -30,7 +30,7 @@ struct FieldTrial {
     /// The runways of its own side with the lowest hills behind and before them.
     let wayOut, wayIn: RunwayEnd
 
-    init(_ spec: AircraftSpec, terrain: TheaterTerrain, helps: Bool) {
+    init(_ spec: AircraftSpec, terrain: MappedTerrain, helps: Bool) {
         self.spec = spec
         self.terrain = terrain
         self.helps = helps
