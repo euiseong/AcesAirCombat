@@ -17,13 +17,13 @@ struct PilotHead {
     static func glance(right: Double, up: Double) -> SIMD2<Double> { SIMD2(right, -up) / perGlance }
 
     /// Where the eye is, in body axes from that of a pilot who sits upright, and which way it looks. `posture` is how he
-    /// sits in the real cockpit; without one the view is the simple cockpit's, which has no panel.
+    /// sits in his cockpit; without one there is none to be seen.
     mutating func advance(
         glance: SIMD2<Double>, looksBack: Bool, looksDown: Bool, zoom: Double, posture: Posture?, load: Double, dt: Double
     ) -> (offset: Vec3, turn: Quat) {
         let hasPanel = posture != nil
         // Zoomed in, the sight or the middle of the panel moves to the middle of the picture.
-        let ahead = posture.map { lerp($0.rest, -1.5.radians, zoom) } ?? 0
+        let ahead = posture.map { lerp($0.rest, max($0.rest, -1.5.radians), zoom) } ?? 0
         var goal = SIMD2(0.0, ahead)
         if looksBack {
             goal = SIMD2(152.0.radians, -4.0.radians)

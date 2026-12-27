@@ -31,6 +31,7 @@ struct FlightSession {
     var sound: SoundSystem?
 
     private let mission: Mission
+    private var weather: Weather
     private let settings: Settings
     private let sight: LeadSight?
     private var director = SoundDirector()
@@ -44,6 +45,7 @@ struct FlightSession {
     private var clock = 0.0                 // s of real time in this sortie
     private var frameTime = 1.0 / 60
     private var shake = 0.0
+    private var tremors: [(time: Double, strength: Double)] = []    // blasts whose shock has yet to arrive
     private var strain = 0.0                // 0 fresh ... 1 blacked out
     private var sinceLoss = 0.0
     private var askedToLeave = -100.0
@@ -53,8 +55,12 @@ struct FlightSession {
     var scripted: SortiePilot?      // flies sorties that begin on the ground when the computer is to do it
     private var ejects = false
 
-    init(_ mission: Mission, fighter: AircraftSpec, settings: Settings, start: SortieStart = .air, autopilot: Bool = false, seed: UInt64) {
+    init(
+        _ mission: Mission, fighter: AircraftSpec, settings: Settings, start: SortieStart = .air, autopilot: Bool = false,
+        weather: Weather? = nil, seed: UInt64
+    ) {
         self.mission = mission
+        self.weather = weather ?? Weather(for: mission, seed: seed)
         self.settings = settings
         sortie = Sortie(mission, fighter: fighter, terrain: Countries.terrain(mission.region), skillShift: settings.difficulty.skillShift,
                         playerDamageScale: settings.difficulty == .easy ? 0.45 : 1, stallAssist: settings.difficulty != .hard,
@@ -62,6 +68,10 @@ struct FlightSession {
         navigator = Navigator(sortie, mission: mission)
         sight = LeadSight(guns: fighter.guns)
         ears = Listener(position: sortie.player.position, velocity: sortie.player.velocity, attitude: sortie.player.attitude)
+        if start == .air, !self.weather.isClosed {
+            let ahead = sortie.player.position + sortie.player.velocity * 8
+            self.weather.opening = SIMD2(ahead.x, ahead.z)
+        }
         pilot = PilotInput(start: sortie.start)
         help = LandingHelp(start: sortie.start)
         if autopilot, sortie.start != .air { scripted = SortiePilot(sortie) }
@@ -82,7 +92,8 @@ struct FlightSession {
         let theater: Theater = options.region?.theater ?? options.theater ?? (options.era == .korea ? .korea : options.era == .vietnam ? .vietnam : .europe)
         let crafts = Roster.fighters(era: theater.era, side: .unitedStates) + Roster.fighters(era: theater.era, side: .opponent)
         let spec = (crafts.first { $0.spec.id == options.fighter } ?? crafts.first { $0.spec.theater == theater } ?? crafts[0]).spec
-        self.init(.trial(for: spec, altitude: options.altitude, heading: options.heading, over: options.region, at: options.place), fighter: spec, settings: Settings(), seed: 1)
+        let mission = Mission.trial(for: spec, altitude: options.altitude, heading: options.heading, over: options.region, at: options.place)
+        self.init(mission, fighter: spec, settings: Settings(), weather: Weather(for: mission, amount: options.clouds, seed: options.seed), seed: 1)
         sortie.tilt(pitch: options.pitch.radians, bank: options.bank.radians)
         gauges = CockpitGauges(sortie.player)
         before = Self.poses(sortie.battle)
@@ -268,8 +279,10 @@ struct FlightSession {
             switch event {
             case .shellHit(target: sortie.playerID, shooter: _, position: _, caliber: let caliber): shake = min(1.5, shake + caliber / 30)
             case .gunFired(shooter: sortie.playerID, mount: _): shake = max(shake, 0.22)
-            case .missileExploded(position: let place), .flakBurst(position: let place):
-                shake = min(1.5, shake + 40 / max(simd_distance(place, sortie.player.position), 30))
+            case .missileExploded(position: let place), .flakBurst(position: let place): feelBlast(at: place, reach: 40)
+            case .groundImpact(let id, position: let place) where id != sortie.playerID: feelBlast(at: place, reach: 130)
+            case .destroyed(let id, by: _) where id != sortie.playerID && !events.contains { if case .groundImpact(id, _) = $0 { true } else { false } }:
+                feelBlast(at: sortie.battle.combatants[id].position, reach: 90)
             case .touchedDown(sortie.playerID, let touch): shake = min(1.5, shake + touch.sink / 3)
             case .gearCollapsed(sortie.playerID): shake = 1.5
             default: break
@@ -277,7 +290,15 @@ struct FlightSession {
         }
     }
 
+    /// The shock comes with the sound, some three seconds for each kilometre. `reach`: how many metres away it is still at its full strength.
+    private mutating func feelBlast(at place: Vec3, reach: Double) {
+        let distance = simd_distance(place, sortie.player.position), strength = reach / max(distance, 30)
+        if strength > 0.06 { tremors.append((sortie.battle.time + distance / 340, min(strength, 1.3))) }
+    }
+
     private mutating func tire(_ dt: Double) {
+        for tremor in tremors where tremor.time <= sortie.battle.time { shake = min(1.5, shake + tremor.strength) }
+        tremors.removeAll { $0.time <= sortie.battle.time }
         let load = sortie.player.flight.readout.loadFactor
         let push = load > 5.5 ? (load - 5.5) / 16 : load < -2 ? (-load - 2) / 8 : -0.30
         strain = (strain + push * dt).clamped(0, 1)
@@ -307,10 +328,10 @@ struct FlightSession {
         }
         let me = sortie.player
         let own = poses[me.id]
-        let sitsInCockpit = rig.mode == .cockpit && Cockpits.has(me.spec.id)
+        let cockpit = Cockpits.has(me.spec.id) ? rig.style : nil      // the one the pilot sees round him
         let camera = rig.pose(
             position: own.position, attitude: own.attitude, velocity: me.velocity, length: me.spec.length,
-            eye: PilotSeat.eye(in: me.spec.id), posture: sitsInCockpit ? Posture.of(me.spec.id) : nil,
+            eye: PilotSeat.eye(in: me.spec.id), posture: cockpit.map { Posture.of(me.spec.id, $0) },
             target: target.map { poses[$0].position }, looksBack: pilot.looksBack, zooms: pilot.zooms,
             looksDown: pilot.looksDown, glance: pilot.glance, load: me.flight.readout.loadFactor, shake: shake, clock: clock,
             ground: { battle.terrain.height(x: $0, z: $1) }, footing: me.flight.undercarriage?.footing ?? 0, dt: frameTime
@@ -322,7 +343,8 @@ struct FlightSession {
         frame.sun = mission.sunDirection
         frame.darkness = mission.darkness
         frame.terrain = battle.terrain
-        frame.rear = rearView(own, head: camera, inCockpit: sitsInCockpit, aspect: Double(canvas.x / canvas.y))
+        frame.weather = weather
+        frame.rear = rearView(own, head: camera, in: cockpit, aspect: Double(canvas.x / canvas.y))
         for craft in battle.combatants where craft.status != .destroyed {
             let state = craft.flight.state
             frame.aircraft.append(AircraftInstance(
@@ -348,41 +370,35 @@ struct FlightSession {
         frame.puffs = effects.puffs(darkness: mission.darkness)
         if mission.darkness > 0.3 { frame.puffs += RunwayLights.puffs(on: battle.terrain, side: mission.side, seenFrom: camera) }
         if let chute = DragChute(behind: me, position: own.position, attitude: own.attitude, time: frame.time) { frame.chutes = [chute] }
-        if sitsInCockpit {
-            frame.cockpit = CockpitView(aircraft: me.spec.id, position: own.position, attitude: own.attitude, readings: gauges.readings)
+        if let cockpit {
+            frame.cockpit = CockpitView(aircraft: me.spec.id, position: own.position, attitude: own.attitude, readings: gauges.readings, style: cockpit)
         }
         frame.hud.size = canvas
-        let mirrors = rig.isInside && !sitsInCockpit && frame.rear != nil ? MirrorPainter(me.spec, aircraft: own.attitude, view: camera.attitude) : nil
         var arrow = arrow
-        paintHUD(on: &frame.hud, camera: camera, own: own, mirrors: mirrors, positions: poses.map(\.position), inCockpit: sitsInCockpit, era: era,
-                 arrow: &arrow)
+        paintHUD(on: &frame.hud, camera: camera, own: own, positions: poses.map(\.position), in: cockpit, era: era, arrow: &arrow)
         self.arrow = arrow
         if map != .off { frame.map = Charts.sheet(of: mission.region) }
         return frame
     }
 
     /// The camera for the mirrors, whenever the pilot can see one. Nowhere else is this decided.
-    private func rearView(_ own: Pose, head: CameraPose, inCockpit: Bool, aspect: Double) -> CameraPose? {
+    private func rearView(_ own: Pose, head: CameraPose, in style: CockpitStyle?, aspect: Double) -> CameraPose? {
         let id = sortie.player.spec.id, turn = own.attitude.inverse * head.attitude
-        guard rig.isInside, sortie.playerIsFlying, let camera = inCockpit ? RearCamera.hung(in: id) : RearCamera.fitted(to: id) else { return nil }
-        // The simple cockpit finds room for them unless the pilot looks away. In the real one they stay where they are.
-        guard inCockpit ? CockpitMirror.hung(in: id).contains(where: {
+        guard let style, sortie.playerIsFlying, let camera = RearCamera.of(id, style), CockpitMirror.of(id, style).contains(where: {
             $0.isSeen(by: turn, verticalFieldOfView: head.verticalFieldOfView, aspect: aspect)
-        }) : simd_dot(turn.act(BodyAxis.forward), BodyAxis.forward) > Self.facingAhead else { return nil }
-        // The mirrors of the real cockpit hang in front of a pilot who is bent forward.
-        return camera.pose(position: own.position, attitude: own.attitude, eye: PilotSeat.eye(in: id) + (inCockpit ? Posture.of(id).shift : .zero))
+        }) else { return nil }
+        // In the real cockpit they hang in front of a pilot who is bent forward.
+        return camera.pose(position: own.position, attitude: own.attitude, eye: PilotSeat.eye(in: id) + Posture.of(id, style).shift)
     }
 
-    /// Cosine of how far the head may turn before the simple cockpit, which is painted on the glass, no longer fits.
-    private static let facingAhead = cos(6.0.radians)
-
-    /// `inCockpit`: the instruments, the sight and the radar are real things there, and the head turns freely.
+    /// `style`: the cockpit round the pilot, in which the instruments, the sight and the mirrors are real things; nil for the
+    /// views from outside. The simple one has the tape of the compass and the radar scope over the picture as well.
     private func paintHUD(
-        on hud: inout HUDCanvas, camera: CameraPose, own: Pose, mirrors: MirrorPainter?, positions: [Vec3], inCockpit: Bool, era: Era?,
-        arrow: inout CombatHUD.Arrow?
+        on hud: inout HUDCanvas, camera: CameraPose, own: Pose, positions: [Vec3], in style: CockpitStyle?, era: Era?, arrow: inout CombatHUD.Arrow?
     ) {
         let battle = sortie.battle
         let me = sortie.player
+        let inCockpit = style != nil, isSimple = style == .simple
         let blackout = Float(0.96 * smoothstep(strain, edge0: 0.35, edge1: 1))
         if blackout > 0 { hud.box(.zero, hud.size, color: SIMD4(0, 0, 0, blackout)) }
         var readings = PanelReadings(me.flight)
@@ -391,39 +407,31 @@ struct FlightSession {
         readings.isEndless = battle.hasArcadeHelp(me.id)
         let combat = CombatHUD(camera: camera, era: readings.era, difficulty: settings.difficulty, isArcade: readings.isEndless)
         var paper: Area?, textsUnderMap = 0
-        var drop: Float = 0     // of the lines below the compass, to make room for a mirror
         var glasses: [Outline] = []     // the mirrors right now
-        var still: [Outline] = []       // those of the simple cockpit for a head that does not shake
-        // What is written on the picture of the real cockpit keeps clear of its mirrors where they hang while the pilot
-        // looks ahead, and the small map lies on the wall of the cockpit, clear of them too.
-        let hung = inCockpit ? CombatHUD.mirrorsAtRest(of: me.spec.id, in: hud.size).map(\.box) : []
+        // What is written on the picture of a cockpit keeps clear of its mirrors where they hang while the pilot looks
+        // ahead, and the small map lies on the wall of the cockpit, clear of them too.
+        let hung = style.map { CombatHUD.mirrorsAtRest(of: me.spec.id, $0, in: hud.size).map(\.box) } ?? []
         let chart = openMap(position: positions[me.id], heading: readings.heading,
                             wall: inCockpit && map == .small ? FlightMap.corner(in: hud.size, onWall: true, clear: hung) : nil)
         // The large map is open, not merely asked for: without a next point there is none.
         let isLarge = chart?.size == .large
-        // The real cockpit has no compass tape and no radar scope over the picture, so the lines go to the upper right
-        // corner, below the figures.
-        func line(_ y: Float) -> SIMD2<Float> { inCockpit ? SIMD2(hud.size.x - 20, y - 16 + Figures.corner) : SIMD2(hud.center.x, y + drop) }
+        // The advice for take-off and landing stands under the heading at the top, clear of a mirror that hangs there, and the
+        // keys to begin with at the lower edge.
+        let figures = Figures(canvas: hud.size, glasses: hung, paper: chart?.area(in: hud.size), hasTape: isSimple,
+                              hasScope: isSimple && settings.difficulty != .hard)
+        // In a cockpit these lines go to the upper right corner, below the figures; from outside to the middle.
+        func line(_ y: Float) -> SIMD2<Float> { inCockpit ? SIMD2(figures.cornerEdge, y - 16 + figures.corner) : SIMD2(hud.center.x, y) }
         let align: HUDAlignment = inCockpit ? .right : .center
-        // The advice for take-off and landing, and the keys to begin with: below the sight if a mirror leaves no room above it.
-        // In the real cockpit the advice stands under the heading at the top, clear of a mirror that hangs there, and the
-        // keys at the lower edge.
-        let figures = Figures(canvas: hud.size, glasses: hung, paper: chart?.area(in: hud.size))
         let title = simd_length(me.velocity) < 5 && [.landed, .forcedDown].contains(sortie.report.fate) ? sortie.report.landingTitle : nil
         // The mission is decided, and the pilot may end the flight.
         let isDecided = !sortie.report.goals.isEmpty && sortie.playerIsFlying && sortie.report.goals.allSatisfy { $0.status != .open }
         let verdict = (Self.ending(succeeded: sortie.report.succeeded), sortie.report.succeeded ? CombatHUD.good : CombatHUD.warning)
-        var strips: (foot: Float, isLow: Bool) { MirrorPainter.strips(in: hud.size, drop: drop, clear: still) }
-        // Over the simple cockpit the lines in the middle stand below the others there, and clear of the mirrors.
+        let strips = OutsideLines.strips(in: hud.size)
+        // From outside the lines in the middle stand below the others there.
         func middle(_ base: Float, half: Float, size: Float, texts: [Area]) -> SIMD2<Float> {
-            let over: MirrorPainter.Over = isDecided ? .verdict : pilot.usesMouse ? .mouse : navigator.status != nil && !isLarge ? .autopilot : .compass
-            return MirrorPainter.middle(base: base, half: half, size: size, over: over, drop: drop, in: hud.size, clear: still, texts: texts)
+            let over: OutsideLines.Over = isDecided ? .verdict : pilot.usesMouse ? .mouse : navigator.status != nil && !isLarge ? .autopilot : .compass
+            return OutsideLines.middle(base: base, half: half, size: size, over: over, in: hud.size, texts: texts)
         }
-        func verdictPlace() -> SIMD2<Float> {
-            MirrorPainter.verdict(at: line(138), half: Typesetter.width(verdict.0, size: 20) / 2, clear: still)
-        }
-        // The small map over the simple cockpit, where a mirror must not hang.
-        let sheet = map == .small && !inCockpit && sortie.route.indices.contains(sortie.nextPoint) ? FlightMap.corner(in: hud.size, onWall: false) : nil
         var damageTop = hud.center.y + 40
         // The advice stands on the large map only where that lies under all of its strip: in a wide window, or with a
         // long way north to south, the map ends left of the middle.
@@ -433,11 +441,11 @@ struct FlightSession {
             let lies = strip.origin.x >= paper.origin.x && strip.origin.x + strip.extent.x <= paper.origin.x + paper.extent.x
             return lies ? paper.origin.y + 26 : nil
         }()
-        var left: Area?     // the figures at the left edge of the real cockpit
+        var left: Area?, rest: [Area] = []      // the figures at the left edge of a cockpit, and the others
         func advice() -> Notice? {
             guard title == nil, let line = help.line else { return nil }
             let place = sheetFoot.map { SIMD2(hud.center.x, $0) }
-                ?? (inCockpit ? figures.advicePlace(beside: left) : SIMD2(hud.center.x, strips.foot + 36))
+                ?? (inCockpit ? figures.advicePlace(beside: left, clear: rest) : SIMD2(hud.center.x, strips.foot + 36))
             return Notice(text: line, place: place, half: Typesetter.width(line, size: Notice.adviceSize) / 2 + 14, isAdvice: true)
         }
         func hint() -> Notice? {
@@ -451,45 +459,34 @@ struct FlightSession {
             guard !inCockpit else { return (SIMD2(hud.center.x, figures.title), half) }
             return (middle(hud.center.y - 120, half: half, size: 32, texts: [hint()?.area].compactMap { $0 }), half)
         }
-        // In the real cockpit the advice stands at the top.
+        // In a cockpit the advice stands at the top.
         let callsTop = CombatHUD.callsTop(goals: sortie.report.goals.count, under: inCockpit ? Figures.strip(of: figures.advice, in: hud.size) : nil)
 
         if sortie.playerIsFlying {
             let showsSight = rig.mode != .target && rig.mode != .flyby && !pilot.looksBack
             // Where the nose points in the picture; only a turned head moves it from the middle.
-            let way = own.attitude.act(BodyAxis.forward), facesAhead = simd_dot(way, camera.attitude.act(BodyAxis.forward)) > Self.facingAhead
-            let nose = rig.isInside ? combat.screen(camera.position + way * 1_000, on: hud) : hud.center
+            let nose = rig.isInside ? combat.screen(camera.position + own.attitude.act(BodyAxis.forward) * 1_000, on: hud) : hud.center
             var figureFrames: [Area] = []
-            // The word for a stall over the simple cockpit makes way for the strips where they stand below the sight.
+            // The word for a stall from outside makes way for the strips where they stand below the middle.
             var stallFoot = InstrumentPanel.stallFoot
-            if !inCockpit {
-                if rig.isInside, facesAhead {
-                    CockpitFrame(me.spec).draw(load: me.flight.readout.loadFactor, darkness: mission.darkness, on: &hud)
+            if let style {
+                glasses = combat.mirrors(of: me.spec.id, style, position: own.position, attitude: own.attitude, on: hud)
+                if isSimple {
+                    InstrumentPanel(era: readings.era).compass(readings, on: &hud)
+                    combat.paintScope(battle, positions: positions, me: me.id, target: target, heading: readings.heading, on: &hud)
                 }
-                if let mirrors {
-                    let light = SIMD2(Float(1 - 0.75 * mission.darkness), 1) * (1 - blackout)
-                    let fixtures = MirrorPainter.fixtures(in: hud.size, goals: sortie.report.goals.count)
-                    glasses = mirrors.paint(clear: fixtures, beside: sheet, casing: light.x, glass: light.y, on: &hud).shapes
-                    // What is written near them does not follow the head, which gunfire and buffet shake.
-                    if let calm = MirrorPainter(me.spec, aircraft: own.attitude, view: own.attitude)?.hang(in: hud.size, clear: fixtures, beside: sheet) {
-                        still = calm.shapes
-                        drop = max(0, calm.lowest - 74)
-                    }
-                }
-                if strips.isLow, advice() != nil || hint() != nil { stallFoot = 100 }
-                InstrumentPanel(era: readings.era).paint(readings, showsSight: showsSight && rig.isInside && facesAhead, stall: stallFoot, on: &hud)
-            } else {
-                glasses = combat.mirrors(of: me.spec.id, position: own.position, attitude: own.attitude, on: hud)
                 // Under the large map the lines at the left stand low, and the list of damage lies on the paper. The line
                 // that ends the mission stands with the figures, which know the mirrors.
                 let painted = figures.paint(readings, verdict: isDecided ? verdict : nil, on: &hud)
-                left = painted.left
+                (left, rest) = painted
                 figureFrames = painted.others + [painted.left]
                 if !isLarge { damageTop = max(damageTop, painted.left.origin.y + painted.left.extent.y + 22) }
+            } else {
+                if strips.isLow, advice() != nil || hint() != nil { stallFoot = 100 }
+                InstrumentPanel(era: readings.era).paint(readings, stall: stallFoot, on: &hud)
+                combat.paintScope(battle, positions: positions, me: me.id, target: target, heading: readings.heading, on: &hud)
             }
-            // The sight grows with the window in the real cockpit, and so does the way to the line above it.
-            let below = drop + (pilot.usesMouse ? 142 : navigator.status != nil ? 122 : 98)
-            // In the real cockpit the warnings in the middle keep clear of a mirror there and of the advice.
+            // The warnings in the middle of a cockpit keep clear of a mirror there and of the advice.
             let isHunted = battle.missiles.contains { $0.target == me.id }
             // On the large map the advice is in nobody's way.
             let notices = [sheetFoot == nil ? advice() : nil, hint()].compactMap { $0 }
@@ -497,6 +494,7 @@ struct FlightSession {
             // What else is written on the picture: the arrow to a target outside it keeps off that too, and off the map.
             var written = figureFrames + notices.map(\.area) + (isLarge ? [] : [figures.paper].compactMap { $0 })
             let stallWord = inCockpit ? Area(hud.center.x - 30, warnings.stall - 22, 60, 30) : Area(hud.center.x - 36, hud.center.y + stallFoot - 24, 72, 32)
+            let below: Float = pilot.usesMouse ? 142 : navigator.status != nil ? 122 : 98
             let alarm = inCockpit ? SIMD2(hud.center.x, warnings.alarm)
                 : middle(max(hud.center.y - 150, below), half: 135, size: 22, texts: written + (readings.isStalling ? [stallWord] : []))
             if isHunted { written.append(Area(alarm.x - 170, alarm.y - 22, 340, 30)) }
@@ -508,14 +506,12 @@ struct FlightSession {
             }
             written += CombatHUD.callAreas(calls, now: clock, below: callsTop)
             if inCockpit {
-                if !me.spec.missiles.isEmpty || navigator.status != nil || pilot.usesMouse {
-                    written.append(Figures.cornerLines(in: hud.size))
-                }
+                if !me.spec.missiles.isEmpty || navigator.status != nil || pilot.usesMouse { written.append(figures.cornerLines) }
             } else {
-                written += MirrorPainter.fixtures(in: hud.size, goals: sortie.report.goals.count)
+                written += OutsideLines.fixtures(in: hud.size, goals: sortie.report.goals.count)
                 if navigator.status != nil, !isLarge { written.append(Area(hud.center.x - 150, line(92).y - 14, 300, 20)) }
                 if pilot.usesMouse, !isLarge { written.append(Area(hud.center.x - 45, line(112).y - 13, 90, 18)) }
-                if isDecided { written.append(Area(verdictPlace().x - 125, line(138).y - 20, 250, 28)) }
+                if isDecided { written.append(Area(hud.center.x - 125, line(138).y - 20, 250, 28)) }
             }
             let brackets = combat.paintAircraft(battle, positions: positions, me: me.id, target: target, clear: glasses, texts: written,
                                                 arrow: &arrow, on: &hud)
@@ -525,10 +521,10 @@ struct FlightSession {
             }
             if showsSight, me.spec.missiles.indices.contains(missileIndex) {
                 combat.paintMissile(battle.missileShot(by: me.id, index: missileIndex, at: target), load: me.spec.missiles[missileIndex],
-                                    left: me.missilesLeft[missileIndex], nose: nose, textTop: inCockpit ? 30 + Figures.corner : hud.size.y - 222,
+                                    left: me.missilesLeft[missileIndex], nose: nose,
+                                    text: inCockpit ? SIMD2(figures.cornerEdge, 30 + figures.corner) : SIMD2(hud.size.x - 20, hud.size.y - 222),
                                     clear: glasses, on: &hud)
             }
-            if !inCockpit { combat.paintScope(battle, positions: positions, me: me.id, target: target, heading: readings.heading, on: &hud) }
             let glass = inCockpit ? nose.map { nose -> Area in
                 let half = 0.12 * combat.scale(on: hud)
                 return Area(nose.x - 0.75 * half, nose.y - half, 1.5 * half, 2 * half)
@@ -537,7 +533,7 @@ struct FlightSession {
             // The large map covers the flag, and what stands on it is in nobody's way.
             paper = paintWay(on: &hud, combat: combat, position: positions[me.id], heading: readings.heading, glass: glass, taken: taken,
                              closed: notices.map(\.area) + glasses.map(\.box) + (inCockpit ? [figures.headingArea] : []),
-                             chart: chart, inCockpit: inCockpit)
+                             chart: chart, hasTape: style != .real)
             textsUnderMap = hud.texts.count
             if inCockpit, readings.isStalling, settings.difficulty != .hard {
                 hud.text(tr("실속", "Stall"), at: SIMD2(hud.center.x, warnings.stall), size: 22, color: CombatHUD.warning, align: .center)
@@ -549,10 +545,12 @@ struct FlightSession {
                 // Where the mouse holds the stick.
                 if let nose {
                     let stick = nose + SIMD2<Float>(pilot.mouse) * hud.size.y / 3
-                    hud.line(nose, stick, width: 1, color: CombatHUD.plain * SIMD4(1, 1, 1, 0.25))
-                    hud.circle(stick, radius: 6, width: 1.5, color: CombatHUD.plain * SIMD4(1, 1, 1, 0.8))
+                    hud.rimmed { hud in
+                        hud.line(nose, stick, width: 1, color: CombatHUD.plain * SIMD4(1, 1, 1, 0.25))
+                        hud.circle(stick, radius: 6, width: 1.5, color: CombatHUD.plain * SIMD4(1, 1, 1, 0.8))
+                    }
                 }
-                // Over the simple cockpit the advice stands in this place on the large map.
+                // From outside the advice stands in this place on the large map.
                 if inCockpit || !isLarge { hud.text(tr("마우스 조종", "Mouse control"), at: line(112), size: 12, color: CombatHUD.plain, align: align) }
             }
             if let status = navigator.status, !isLarge {
@@ -563,7 +561,7 @@ struct FlightSession {
         }
         combat.paintGoals(sortie.report, mission: mission, on: &hud)
         combat.paintCalls(calls, now: clock, below: callsTop, on: &hud)
-        if isDecided, !inCockpit { hud.text(verdict.0, at: verdictPlace(), size: 20, color: verdict.1, align: align) }
+        if isDecided, !inCockpit { hud.text(verdict.0, at: line(138), size: 20, color: verdict.1, align: align) }
         if let title {
             hud.text(title, at: titlePlace(title).foot, size: 32, color: sortie.report.fate == .landed ? CombatHUD.good : CombatHUD.warning, align: .center)
         }
@@ -573,7 +571,7 @@ struct FlightSession {
         if let paper { hud.backTexts(in: paper, after: textsUnderMap) }
     }
 
-    /// The map as it is open now, or nil. `wall` is the place of the small one in the real cockpit.
+    /// The map as it is open now, or nil. `wall` is the place of the small one in a cockpit.
     private func openMap(position: Vec3, heading: Double, wall: Area?) -> FlightMap? {
         guard map != .off, sortie.route.indices.contains(sortie.nextPoint) else { return nil }
         return FlightMap(size: map, symbols: navigator.symbols, route: sortie.route, next: sortie.nextPoint, side: mission.side,
@@ -584,11 +582,11 @@ struct FlightSession {
     /// The marks towards the next point, and the map over everything painted so far. Whatever matters more comes after it.
     /// Returns the place of the map if it is open.
     private func paintWay(on hud: inout HUDCanvas, combat: CombatHUD, position: Vec3, heading: Double, glass: Area?, taken: [Area],
-                          closed: [Area], chart: FlightMap?, inCockpit: Bool) -> Area? {
+                          closed: [Area], chart: FlightMap?, hasTape: Bool) -> Area? {
         guard let aim = sortie.aim else { return nil }
         if settings.difficulty != .hard {
             let marks = RouteMarks(point: aim, position: position)
-            if !inCockpit { marks.paintCompass(heading: heading, on: &hud) }     // the real one has no such tape
+            if hasTape { marks.paintCompass(heading: heading, on: &hud) }
             // The field he is standing on needs no flag.
             if marks.point.kind != .takeOff { marks.paintHorizon(combat, glass: glass, taken: taken, closed: closed, on: &hud) }
         }

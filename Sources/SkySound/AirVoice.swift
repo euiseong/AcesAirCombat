@@ -30,7 +30,9 @@ struct AirVoice {
         let force = rush * rush.squareRoot()
         gust += (noise.unit() - 0.5 - gust) * 0.02
         let wind = level.ramp(to: 0.55 * force * (1 + 2.0 * gust) + 1.0 * turbulence * min(rush, 0.6), pace: paces.smooth)
-        let hiss = hissLevel.ramp(to: 0.20 * force * rush, pace: paces.smooth)
+        // The cockpit of a jet is under pressure and sealed: it lets the rush through, but less of the hiss.
+        let sealed: Float = frame.pointee.engine.tone.kind == .jet ? mix(0.5, 1, clamp(frame.pointee.exterior, 0, 1)) : 1
+        let hiss = hissLevel.ramp(to: 0.20 * force * rush * sealed, pace: paces.smooth)
         // The tail shakes a few times per second as the flow breaks away.
         let shaking = thumpLevel.ramp(to: 7.5 * buffet * (0.4 + 0.6 * min(rush * 2, 1)), pace: paces.smooth)
         let rattling = rattleLevel.ramp(to: 1.0 * damage * min(rush * 1.4, 1), pace: paces.smooth)

@@ -75,6 +75,7 @@ struct Mark {
         case koreanStar = 7       // red star on a white disc, red and blue rings
         case chineseStar = 8      // red star and bars, yellow outline
         case vietnameseStar = 9   // yellow star on a red disc, red bars with yellow edges
+        case soot = 10            // what the exhaust leaves on the skin behind it; `u` points aft
     }
 
     var kind: Kind

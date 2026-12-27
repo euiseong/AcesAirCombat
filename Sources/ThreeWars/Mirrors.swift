@@ -90,6 +90,23 @@ struct CockpitMirror {
     /// None for the types that flew without.
     static func fitted(to id: String) -> [CockpitMirror] { table[id] ?? [] }
 
+    /// Those a pilot sees in his cockpit of that style.
+    static func of(_ id: String, _ style: CockpitStyle) -> [CockpitMirror] { style == .real ? hung(in: id) : open(in: id) }
+
+    /// As they hang in the simple cockpit, measured from the eye of the pilot who sits upright. Those that stand so high that
+    /// the compass is written over them hang a little lower there.
+    static func open(in id: String) -> [CockpitMirror] {
+        fitted(to: id).map { mirror in
+            var moved = mirror
+            switch id {
+            case "p51d": (moved.center, moved.hangsFromFrame) = (SIMD3(0, 0.166, -0.462), true)
+            case "f86f": moved.center.y = 0.105
+            default: break
+            }
+            return moved
+        }
+    }
+
     /// The same mirrors as they hang in the real cockpit: measured from the eye of the pilot who is bent forward, and
     /// moved from there as his `Posture` says.
     static func hung(in id: String) -> [CockpitMirror] {

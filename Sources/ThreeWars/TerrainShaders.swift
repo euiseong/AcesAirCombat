@@ -545,10 +545,10 @@ extension Shaders {
         float3 deep = coldSea ? float3(0.011, 0.036, 0.046) : clearSea ? float3(0.003, 0.034, 0.082)
                     : greySea ? float3(0.030, 0.050, 0.048) : float3(0.014, 0.050, 0.058);
         float3 river = coldSea ? float3(0.030, 0.044, 0.034) : greySea ? float3(0.022, 0.050, 0.060)
-                     : brownSea ? float3(0.215, 0.122, 0.042) : deep;
+                     : brownSea ? float3(0.160, 0.112, 0.054) : deep;
         float3 body = mix(deep, river, fresh);
         // Silt from the river tints the sea off the delta, and mud the shallow flats.
-        if (brownSea) { body = mix(body, float3(0.120, 0.085, 0.052), (1.0 - fresh) * 0.75 * exp(-depth / 7.0)); }
+        if (brownSea) { body = mix(body, float3(0.100, 0.082, 0.054), (1.0 - fresh) * 0.75 * exp(-depth / 7.0)); }
         if (greySea) { body = mix(body, float3(0.085, 0.080, 0.058), (1.0 - fresh) * 0.8 * exp(-depth / 5.0)); }
         body *= 0.82 + 0.36 * n.large.a;
         // Much of what lights the water from within comes in as sunlight too.
@@ -560,7 +560,7 @@ extension Shaders {
             bed = mix(bed, float3(0.13, 0.14, 0.085), smoothstep(0.50, 0.72, n.medium.r) * smoothstep(0.7, 2.0, depth));
         }
         float3 through = exp(-absorb * depth * 1.9);
-        float3 color = body * light + bed * through * (sunlight * 0.5 * (1.0 - hidden) + 0.3) * (1.0 - fresh * 0.6);
+        float3 color = body * light + bed * through * (sunlight * sunTint(scene.sun.y) * 0.5 * (1.0 - hidden) + 0.3) * (1.0 - fresh * 0.6);
 
         float facing = max(dot(normal, view), 0.0);
         float fresnel = 0.02 + 0.98 * pow(1.0 - max(facing, 0.0) * 0.94 - 0.06, 5.0);
@@ -576,7 +576,7 @@ extension Shaders {
         float mirror = 0.02 + 0.98 * pow(1.0 - saturate(dot(halfway, view)), 5.0);
         float glitter = 4.0 * spread * mirror / (4.0 * max(view.y, 0.12)) * smoothstep(0.0, 0.05, view.y);
         // Levelled off, or low sun paths would burn out into a white sheet.
-        color += float3(1.0, 0.95, 0.84) * 0.95 * glitter / (1.9 + glitter) * (1.0 - hidden);
+        color += float3(1.0, 0.95, 0.84) * sunTint(scene.sun.y) * 2.6 * glitter / (4.2 + glitter) * (1.0 - hidden);
 
         // Surf on the beach and where the swell breaks on a reef.
         if (fresh < 0.5) {
@@ -605,7 +605,8 @@ extension Shaders {
                                    texture2d_array<float> lowlands [[texture(6)]],
                                    texture2d_array<float> coarseLowlands [[texture(7)]],
                                    constant AircraftShadow *shadows [[buffer(2), function_constant(shadowed)]],
-                                   texture2d<float> outlines [[texture(8), function_constant(shadowed)]]) {
+                                   texture2d<float> outlines [[texture(8), function_constant(shadowed)]],
+                                   texture2d<float> cloudShade [[texture(10)]]) {
         float2 fineAt = (in.grid * 2.0 + 0.5) / 129.0;
         float2 coarseAt = (in.grid + 0.5) / 65.0;
         float4 shape = shapes.sample(tileSampler, fineAt, in.slot, level(0));
@@ -658,6 +659,8 @@ extension Shaders {
 
         float hidden = 0.0;     // share of the sun that aircraft keep off
         if (shadowed) { hidden = hiddenSun(in.offset, dfdx(in.offset), dfdy(in.offset), in.shadows, shadows, outlines); }
+        float clouded = 1.0 - underClouds(cloudShade, in.offset, max(log2(at.pixel / 47.0), 0.0), view);
+        hidden = 1.0 - (1.0 - hidden) * (1.0 - clouded);
 
         float3 toEye = -in.offset / at.distance;
         float edge = max(fwidth(depth), 1e-4);
@@ -795,10 +798,10 @@ extension Shaders {
             // Colour drifts slowly across the country, so that no two places look quite alike.
             albedo *= 0.84 + 0.32 * n.large.r;
 
-            if (shadowed) { shade = 1.0 - (1.0 - shade) * (1.0 - hidden); }
+            shade = 1.0 - (1.0 - shade) * (1.0 - hidden);
 
             float sunny = saturate(dot(at.normal, view.sun.xyz) * (1.0 + 0.9 * bumps * n.relief) + 0.10 * bumps * n.relief);
-            float3 lit = albedo * (sunlight * sunny * (1.0 - shade) + skylight(at.normal) * (1.0 - 0.3 * shade));
+            float3 lit = albedo * (sunlight * sunTint(view.sun.y) * sunny * (1.0 - shade) + skylight(at.normal) * (1.0 - 0.3 * shade));
             if (wet > 0.01) {
                 float grazing = 0.03 + 0.97 * pow(1.0 - saturate(toEye.y), 5.0);
                 float3 mirrored = float3(-toEye.x, abs(toEye.y) + 0.03, -toEye.z);
@@ -815,7 +818,7 @@ extension Shaders {
             }
             color = mix(color, water, waterCover);
         }
-        return float4(saturate(color * float3(in.through) + float3(in.haze)), 1.0);
+        return float4(min(color * float3(in.through) + float3(in.haze), 40.0), 1.0);
     }
     """
 }

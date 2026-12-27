@@ -20,6 +20,9 @@ public struct EngineTone: Sendable, Equatable {
     public var idleSpool: Float = 0.5           // fraction of full spool at idle
     public var whineLevel: Float = 0.5
     public var roarHertz: Float = 500           // a bigger engine roars lower
+    /// How much the jet crackles, 0...1. Only a very fast one does: a strong engine with its afterburner lit. The first
+    /// jets roar evenly, and a crackle in them sounds like a bad loudspeaker.
+    public var crackle: Float = 0
 
     /// Computed, because the audio thread uses it: a stored global is initialized lazily, behind a lock.
     public static var silent: EngineTone { EngineTone() }
@@ -41,7 +44,7 @@ public struct EngineTone: Sendable, Equatable {
     }
 
     public static func jet(
-        whineHertz: Double, idleSpool: Double, whineLevel: Double, roarHertz: Double, engines: Int = 1
+        whineHertz: Double, idleSpool: Double, whineLevel: Double, roarHertz: Double, crackle: Double = 0, engines: Int = 1
     ) -> EngineTone {
         var tone = EngineTone()
         tone.kind = .jet
@@ -50,6 +53,7 @@ public struct EngineTone: Sendable, Equatable {
         tone.idleSpool = Float(idleSpool)
         tone.whineLevel = Float(whineLevel)
         tone.roarHertz = Float(roarHertz)
+        tone.crackle = Float(crackle)
         return tone
     }
 
@@ -63,6 +67,9 @@ public struct EngineTone: Sendable, Equatable {
 
     /// Each cylinder of a four-stroke engine fires every second turn of the crankshaft.
     func firingRate(rpm: Float) -> Float { rpm / 120 * Float(cylinders) }
+
+    /// Only the liquid-cooled engines here have twelve cylinders, in two banks. The others are stars.
+    var isRadial: Bool { cylinders != 12 }
 
     /// Blades passing per second.
     func bladeRate(rpm: Float) -> Float { rpm / 60 * propGearing * Float(blades) }
@@ -94,11 +101,11 @@ public extension EngineTone {
     static let earlyAxialJet = jet(whineHertz: 1_900, idleSpool: 0.40, whineLevel: 0.55, roarHertz: 520)
     static let centrifugalJet = jet(whineHertz: 2_300, idleSpool: 0.35, whineLevel: 0.75, roarHertz: 430)
     static let sabreJet = jet(whineHertz: 2_900, idleSpool: 0.42, whineLevel: 0.50, roarHertz: 460)
-    static let centuryJet = jet(whineHertz: 2_600, idleSpool: 0.58, whineLevel: 0.35, roarHertz: 360)
-    static let phantomJets = jet(whineHertz: 2_450, idleSpool: 0.62, whineLevel: 0.45, roarHertz: 330, engines: 2)
-    static let lightAxialJets = jet(whineHertz: 3_300, idleSpool: 0.50, whineLevel: 0.45, roarHertz: 480, engines: 2)
+    static let centuryJet = jet(whineHertz: 2_600, idleSpool: 0.58, whineLevel: 0.35, roarHertz: 360, crackle: 0.9)
+    static let phantomJets = jet(whineHertz: 2_450, idleSpool: 0.62, whineLevel: 0.45, roarHertz: 330, crackle: 1, engines: 2)
+    static let lightAxialJets = jet(whineHertz: 3_300, idleSpool: 0.50, whineLevel: 0.45, roarHertz: 480, crackle: 0.7, engines: 2)
     static let stratofortressJets = jet(whineHertz: 2_100, idleSpool: 0.55, whineLevel: 0.45, roarHertz: 280, engines: 2)
-    static let fishbedJet = jet(whineHertz: 2_750, idleSpool: 0.60, whineLevel: 0.40, roarHertz: 390)
+    static let fishbedJet = jet(whineHertz: 2_750, idleSpool: 0.60, whineLevel: 0.40, roarHertz: 390, crackle: 0.9)
 
     /// The best match for an aircraft. Unknown ones get a plausible engine for their time.
     static func suggested(for spec: AircraftSpec) -> EngineTone {

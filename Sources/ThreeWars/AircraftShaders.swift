@@ -15,6 +15,9 @@ extension Shaders {
         float4 back;
         float4 state;              // strength of the propeller disc, boost, gear, flaps
         float4 extra;              // m added along the normal, blade angle, flicker seed, propeller blur
+        float4 sunAcross;          // from body axes to the place in the picture that the sun takes of the aircraft
+        float4 sunDown;
+        float4 sunDepth;           // and to the depth there, plus 4 for every picture before this one; negative if there is none
     };
 
     struct Hinge {
@@ -50,9 +53,18 @@ extension Shaders {
         float3 offset;             // from the camera
         float2 panel;
         float skin;
+        float open [[flat]];       // how much sun the clouds let through
+        float3 inSun;              // place and depth in the picture of the sun
+        float3 right [[flat]];     // body axes in the world, not of unit length
+        float3 up [[flat]];
+        float3 back [[flat]];
     };
 
-    static SkinVertex placeOnScreen(float3 p, float3 n, AirframeVertex v, constant Placement &at, constant ViewConstants &view) {
+    static float3 rowLean(float3 lean, SkinVertex in) {
+        return (in.right * lean.x + in.up * lean.y + in.back * lean.z) / max(length(in.right), 1e-4);
+    }
+
+    static SkinVertex placeOnScreen(float3 p, float3 n, AirframeVertex v, constant Placement &at, constant ViewConstants &view, texture2d<float> cloudShade) {
         SkinVertex out;
         float3 world = at.right.xyz * n.x + at.up.xyz * n.y + at.back.xyz * n.z;
         p += n * at.extra.x;
@@ -64,15 +76,21 @@ extension Shaders {
         out.color = half4(unpack_unorm4x8_srgb_to_float(v.color));
         out.panel = v.panel;
         out.skin = v.skin;
+        out.open = underClouds(cloudShade, float3(at.right.w, at.up.w, at.back.w), 0.0, view);
+        out.right = at.right.xyz;
+        out.up = at.up.xyz;
+        out.back = at.back.xyz;
+        out.inSun = float3(dot(at.sunAcross, float4(p, 1.0)), dot(at.sunDown, float4(p, 1.0)), dot(at.sunDepth, float4(p, 1.0)));
         return out;
     }
 
     vertex SkinVertex airframeVertex(uint id [[vertex_id]], uint which [[instance_id]],
                                      device const AirframeVertex *vertices [[buffer(0)]],
                                      constant ViewConstants &view [[buffer(1)]],
-                                     constant Placement *placements [[buffer(2)]]) {
+                                     constant Placement *placements [[buffer(2)]],
+                                     texture2d<float> cloudShade [[texture(10)]]) {
         AirframeVertex v = vertices[id];
-        return placeOnScreen(v.position, v.normal, v, placements[which], view);
+        return placeOnScreen(v.position, v.normal, v, placements[which], view, cloudShade);
     }
 
     static float3 turn(float3 p, float3 axis, float angle) {
@@ -84,7 +102,8 @@ extension Shaders {
                                    device const AirframeVertex *vertices [[buffer(0)]],
                                    constant ViewConstants &view [[buffer(1)]],
                                    constant Placement *placements [[buffer(2)]],
-                                   constant Hinge *hinges [[buffer(3)]]) {
+                                   constant Hinge *hinges [[buffer(3)]],
+                                   texture2d<float> cloudShade [[texture(10)]]) {
         AirframeVertex v = vertices[id];
         constant Placement &at = placements[which];
         Hinge hinge = hinges[uint(v.panel.x + 0.5)];
@@ -103,7 +122,7 @@ extension Shaders {
         float3 p = turn(float3(v.position) - hinge.pivot.xyz, hinge.axis.xyz, angle) + hinge.pivot.xyz;
         float3 n = turn(v.normal, hinge.axis.xyz, angle);
         v.panel = float2(0.5);
-        SkinVertex out = placeOnScreen(p, n, v, at, view);
+        SkinVertex out = placeOnScreen(p, n, v, at, view, cloudShade);
         out.skin = 0.0;
         if (!visible) { out.position = float4(0.0, 0.0, -1.0, 1.0); }   // all corners alike: nothing to fill
         return out;
@@ -111,33 +130,51 @@ extension Shaders {
 
     // MARK: Light
 
-    static float3 surroundings(float3 ray, float3 sun, float blur) {
-        float3 ground = float3(0.115, 0.135, 0.105) + 0.10 * exp(ray.y * 6.0);
-        float3 sky = skyColor(float3(ray.x, max(ray.y, 0.02), ray.z), sun);
-        return mix(ground, sky, smoothstep(-blur, blur, ray.y));
+    // How much of the sun reaches a place past the other parts of the same aircraft.
+    static float pastOwnParts(SkinVertex in, depth2d_array<float> sunPictures) {
+        if (in.inSun.z < 0.0) { return 1.0; }
+        constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::greater_equal);
+        uint slot = uint(in.inSun.z / 4.0 + 0.25);
+        float depth = in.inSun.z - 4.0 * float(slot) + 0.0015;
+        // Twelve looks on a turning spiral; each compares four neighbours.
+        float turn = 6.2832 * fract(52.9829 * fract(dot(floor(in.position.xy), float2(0.06711, 0.00584))));
+        float light = 0.0;
+        for (int i = 0; i < 12; i++) {
+            float angle = 2.39996 * float(i) + turn, reach = 2.3 * sqrt((float(i) + 0.5) / 12.0);
+            light += sunPictures.sample_compare(nearer, in.inSun.xy + reach / 1024.0 * float2(cos(angle), sin(angle)), slot, depth);
+        }
+        return light / 12.0;
     }
 
-    static float3 shade(float3 base, float gloss, float3 n, float3 offset, float3 sun) {
+    static float3 shade(float3 base, float gloss, float3 n, float3 offset, float open, constant ViewConstants &view) {
+        float3 sun = view.sun.xyz;
         float3 toEye = -normalize(offset);
         float facing = saturate(dot(n, toEye));
         float metal = smoothstep(0.62, 0.80, gloss);
+        float rough = mix(0.72, 0.17, gloss);
         float3 mirror = reflect(-toEye, n);
 
-        float3 sunlight = float3(1.02, 0.97, 0.88);
-        float3 skylight = mix(float3(0.10, 0.105, 0.09), float3(0.30, 0.39, 0.52), 0.5 + 0.5 * n.y);
+        float3 sunlight = float3(1.28, 1.19, 1.04) * sunTint(sun.y) * open;
+        float3 skylight = mix(view.ground.rgb * 1.05 + 0.012, float3(0.27, 0.36, 0.50), 0.5 + 0.5 * n.y);
         float lit = saturate(dot(n, sun));
-        float3 color = base * (sunlight * lit + skylight) * (1.0 - 0.72 * metal);
+        // Rolled aluminium still scatters part of the light, unlike a mirror.
+        float3 color = base * (sunlight * lit + skylight) * (1.0 - 0.70 * metal);
 
-        float3 around = surroundings(mirror, sun, mix(0.75, 0.10, gloss));
-        // Rolled aluminium scatters the whole sky, so it looks grayer than a mirror would.
-        around = mix(around, float3(dot(around, float3(0.33))), 0.45 * metal);
-        float3 tint = mix(float3(0.04), base, metal);
-        float3 fresnel = tint + (1.0 - tint) * pow(1.0 - facing, 5.0) * (0.15 + 0.55 * gloss);
-        color += around * fresnel * mix(0.35, 1.0, gloss);
+        float3 around = surroundings(mirror, mix(0.80, 0.07, gloss), view);
+        around = mix(around, float3(dot(around, float3(0.30, 0.55, 0.15))), 0.22 * metal);
+        float3 tint = mix(float3(0.04), base * 1.12, metal);
+        float grazing = pow(1.0 - facing, 5.0);
+        color += around * (tint + (max(float3(1.0 - rough), tint) - tint) * grazing) * mix(0.45, 1.0, gloss);
 
-        float power = exp2(2.0 + 7.5 * gloss);
-        float glint = pow(saturate(dot(normalize(sun + toEye), n)), power) * (power + 6.0) / 26.0;
-        color += sunlight * fresnel * min(glint, 12.0) * lit * gloss;
+        // The sun in it, as wide as the surface is rough.
+        float3 between = normalize(sun + toEye);
+        float a = rough * rough, square = a * a;
+        float nh = saturate(dot(n, between)), nv = max(facing, 0.05);
+        float d = nh * nh * (square - 1.0) + 1.0;
+        float spread = square / (3.14159 * d * d);
+        float hidden = 0.25 / mix(lit * nv, 0.5 * (lit + nv), 0.5 + 0.5 * a);
+        float3 fresnel = tint + (1.0 - tint) * pow(1.0 - saturate(dot(between, toEye)), 5.0);
+        color += sunlight * fresnel * min(spread * min(hidden, 4.0), 14.0) * lit;
         return color;
     }
 
@@ -214,7 +251,13 @@ extension Shaders {
         const float3 yellow = float3(0.80, 0.52, 0.04), black = float3(0.010);
         float4 ink = float4(0.0);
         float disc = length(p) - 1.0;
-        if (kind == 1 || kind == 2) {
+        if (kind == 10) {
+            // Thickest close behind the pipes, then drawn out and torn by the airstream.
+            float along = 0.5 + 0.5 * p.x, streaks = valueNoise(float2(along * 5.0, p.y * 9.0 + 3.0)) * 0.6 + valueNoise(float2(along * 11.0, p.y * 23.0)) * 0.4;
+            float across = p.y / (0.55 + 0.45 * along);
+            float thick = smoothstep(0.0, 0.10, along) * pow(1.0 - along, 0.8) * exp(-3.2 * across * across);
+            ink = float4(0.030, 0.027, 0.024, saturate(0.95 * thick * (0.45 + 0.75 * streaks)) * step(abs(p.x), 1.0));
+        } else if (kind == 1 || kind == 2) {
             float bar = boxDistance(float2(abs(p.x) - 1.44, p.y - 0.059), float2(0.56, 0.25));
             ink.rgb = blue;
             lay(ink, blue, min(disc, bar - 0.125), px);
@@ -267,8 +310,8 @@ extension Shaders {
 
     // MARK: Fragments
 
-    static float3 skinColor(SkinVertex in, constant ViewConstants &view, constant Livery &livery) {
-        float3 n = normalize(in.normal);
+    static float3 skinColor(SkinVertex in, constant ViewConstants &view, constant Livery &livery, depth2d_array<float> sunPictures) {
+        float3 n = normalize(in.normal), world = normalize(in.world);
         float3 base = float3(in.color.rgb);
         float gloss = in.color.a;
         float metres = max(length(fwidth(in.body)) * 0.7, 1e-5);   // covered by one pixel
@@ -278,15 +321,51 @@ extension Shaders {
         float3 paint = liveryPaint(livery, in.body, n, metres);
         if (in.skin > 0.5) {
             base = paint;
-            float2 toLine = abs(fract(in.panel - 0.5) - 0.5) / cellWidth;
-            float halfWidth = 0.0055 / metres;
+            bool isWing = in.panel.y > 50.0;
+            float metal = smoothstep(0.62, 0.80, gloss);
+            float2 toLine = abs(fract(in.panel - 0.5) - 0.5) / cellWidth;     // pixels
+            float2 halfWidth = float2(0.0040, 0.0040) / metres;
+            // The gap before flaps, ailerons and rudder is wider than a seam.
+            if (isWing && in.panel.y > 101.5) { halfWidth.y = 0.0110 / metres; }
             float2 cover = saturate(halfWidth + 0.5 - toLine) * saturate(halfWidth * 2.0);
             float line = max(cover.x, cover.y);
-            float tone = hash(floor(in.panel) + (in.body.x > 0.0 ? 5.0 : 71.0));
-            float metal = smoothstep(0.62, 0.80, gloss);
-            base *= mix(0.96 + 0.08 * tone, 0.90 + 0.12 * tone, metal);
-            gloss -= metal * 0.04 * tone;
-            base *= 1.0 - line * mix(0.42, 0.60, metal);
+            float2 cell = floor(in.panel);
+            float tone = hash(cell + (in.body.x > 0.0 ? 5.0 : 71.0)), other = hash(cell + (in.body.x > 0.0 ? 131.0 : 217.0));
+
+            // Sheets are never quite flat, and no two lie quite alike. Polished metal gives that away.
+            float close = saturate(1.6 - metres / 0.030);
+            float3 lean = float3(tone - 0.5, 0.0, other - 0.5) * 0.050 + float3(sin(in.panel.y * 6.2832), 0.0, sin(in.panel.x * 6.2832)) * 0.016;
+            lean *= mix(0.45, 1.0, metal) * close;
+            world = normalize(world + rowLean(lean, in));
+
+            // Weather: streaks along the airstream, dirt that gathers behind the seams, and paint worn off where the air strikes.
+            float2 stream = float2(in.body.x * 5.0 + in.body.y * 7.0, in.body.z * 0.55);
+            float streaks = valueNoise(stream) * 0.55 + valueNoise(stream * float2(3.1, 1.7) + 9.0) * 0.45;
+            float mottle = valueNoise(in.body.xz * 1.7 + in.body.y * 1.3) * 0.5 + valueNoise(in.body.xz * 5.3 + in.body.y * 4.1 + 13.0) * 0.5;
+            base *= mix(0.95 + 0.10 * tone, 0.90 + 0.14 * tone, metal);
+            base *= 0.90 + 0.13 * mottle + 0.07 * streaks;
+            float3 dirt = exp(-float3(toLine.x, toLine.y, 0.0) * metres / 0.028);
+            base *= 1.0 - 0.13 * max(dirt.x, dirt.y) * (0.4 + streaks) * close;
+            gloss -= metal * (0.05 * tone + 0.07 * streaks) + (1.0 - metal) * 0.05 * (mottle - 0.5);
+            if (metal < 0.5 && metres < 0.05) {
+                float chips = valueNoise(in.body.xy * 13.0 + in.body.z * 9.0) * 0.45 + valueNoise(in.body.xy * 38.0 + in.body.z * 27.0) * 0.35 + valueNoise(in.body.xy * 97.0 + in.body.z * 61.0) * 0.20;
+                float worn = smoothstep(0.60, 0.72, chips + 0.16 * smoothstep(0.70, 1.0, -n.z) - 0.04) * smoothstep(0.55, 0.85, -n.z) * saturate(2.0 - metres / 0.012);
+                base = mix(base, float3(0.42, 0.43, 0.44), 0.6 * worn);
+                gloss = mix(gloss, 0.60, 0.6 * worn);
+            }
+
+            // Two rows of rivets beside every seam, and one across the middle of each sheet.
+            float near = saturate(2.2 - metres / 0.0040);
+            if (near > 0.0) {
+                float2 pitch = float2(isWing ? 26.0 : 30.0, isWing ? 22.0 : 26.0);
+                float2 half_ = abs(fract(in.panel) - 0.5) / cellWidth;
+                float2 row = min(abs(toLine * metres - 0.020), half_ * metres);              // metres from the nearest row
+                float2 bead = abs(fract(in.panel.yx * pitch.yx) - 0.5) / (cellWidth.yx * pitch.yx) * metres;
+                float rivet = min(length(float2(row.x, bead.x)), length(float2(row.y, bead.y)));
+                float head = 1.0 - smoothstep(0.0028 - 0.5 * metres, 0.0036 + 0.5 * metres, rivet);
+                base *= 1.0 - 0.26 * head * near;
+            }
+            base *= 1.0 - line * mix(0.55, 0.68, metal);
 
             int count = int(livery.rule.w + 0.5);
             for (int i = 0; i < count; i++) {
@@ -294,24 +373,29 @@ extension Shaders {
                 float3 d = in.body - mark.center.xyz;
                 float2 at = float2(dot(d, mark.u.xyz), dot(d, mark.v.xyz));
                 int kind = int(mark.center.w + 0.5);
-                float reach = kind == 0 ? 1.0 : 2.2;
-                if (abs(at.x) > reach || abs(at.y) > 1.1 || dot(n, mark.axis.xyz) < 0.3
-                    || abs(dot(d, mark.axis.xyz)) > mark.axis.w) { continue; }
+                float reach = kind == 0 || kind == 10 ? 1.0 : 2.2;
+                if (abs(at.x) > reach || abs(at.y) > (kind == 10 ? 1.6 : 1.1) || abs(dot(d, mark.axis.xyz)) > mark.axis.w) { continue; }
+                if (dot(n, mark.axis.xyz) < (kind == 10 ? 0.1 : 0.3)) { continue; }
                 float px = metres * length(mark.v.xyz);
                 float4 ink = kind == 0 ? float4(mark.color.rgb, abs(at.y) < 1.0 ? 1.0 : 0.0) : markInk(kind, at, px);
-                if (kind != 0) { ink.a *= 1.0 - smoothstep(0.7, 1.8, px); }   // gone once it is a pixel or two
+                if (kind != 0 && kind != 10) {
+                    ink.a *= 1.0 - smoothstep(0.7, 1.8, px);      // gone once it is a pixel or two
+                    ink.rgb *= (0.90 + 0.16 * mottle) * (1.0 - 0.45 * line);
+                }
                 base = mix(base, ink.rgb, ink.a);
                 gloss = mix(gloss, kind == 0 ? mark.color.a : min(gloss, 0.3), ink.a);
             }
         }
-        float3 color = shade(base, gloss, normalize(in.world), in.offset, view.sun.xyz);
-        return saturate(applyHaze(color, in.offset, view));
+        float open = in.open * (dot(world, view.sun.xyz) > 0.0 ? pastOwnParts(in, sunPictures) : 0.0);
+        float3 color = shade(base, gloss, world, in.offset, open, view);
+        return applyHaze(color, in.offset, view);
     }
 
     fragment float4 airframeFragment(SkinVertex in [[stage_in]],
                                      constant ViewConstants &view [[buffer(0)]],
-                                     constant Livery &livery [[buffer(1)]]) {
-        return float4(skinColor(in, view, livery), 1.0);
+                                     constant Livery &livery [[buffer(1)]],
+                                     depth2d_array<float> sunPictures [[texture(0)]]) {
+        return float4(skinColor(in, view, livery, sunPictures), 1.0);
     }
 
     // The cockpit of the aircraft the camera sits in, seen from above. Body axes, metres.
@@ -352,8 +436,9 @@ extension Shaders {
     fragment InsideFragment insideFragment(SkinVertex in [[stage_in]], bool isOutside [[front_facing]],
                                            constant ViewConstants &view [[buffer(0)]],
                                            constant Livery &livery [[buffer(1)]],
-                                           constant Opening &opening [[buffer(2)]]) {
-        float3 skin = skinColor(in, view, livery);
+                                           constant Opening &opening [[buffer(2)]],
+                                           depth2d_array<float> sunPictures [[texture(0)]]) {
+        float3 skin = skinColor(in, view, livery, sunPictures);
         float within = opening.within(in.body);
         float open = saturate(within / max(fwidth(within), 1e-5) + 0.5);
 
@@ -374,9 +459,23 @@ extension Shaders {
         return out;
     }
 
-    fragment float4 plainFragment(SkinVertex in [[stage_in]], constant ViewConstants &view [[buffer(0)]]) {
-        float3 color = shade(float3(in.color.rgb), in.color.a, normalize(in.world), in.offset, view.sun.xyz);
-        return float4(saturate(applyHaze(color, in.offset, view)), 1.0);
+    fragment float4 plainFragment(SkinVertex in [[stage_in]], constant ViewConstants &view [[buffer(0)]],
+                                  depth2d_array<float> sunPictures [[texture(0)]]) {
+        float3 color = shade(float3(in.color.rgb), in.color.a, normalize(in.world), in.offset, in.open * pastOwnParts(in, sunPictures), view);
+        return float4(applyHaze(color, in.offset, view), 1.0);
+    }
+
+    // Glass is laid over the clouds, so it has to know what of it they hide: `skin` carries that.
+    vertex SkinVertex glassVertex(uint id [[vertex_id]], uint which [[instance_id]],
+                                  device const AirframeVertex *vertices [[buffer(0)]],
+                                  constant ViewConstants &view [[buffer(1)]],
+                                  constant Placement *placements [[buffer(2)]],
+                                  texture2d<float> cloudShade [[texture(10)]],
+                                  texture2d<float> clouds [[texture(11)]], texture2d<float> cloudReach [[texture(12)]]) {
+        AirframeVertex v = vertices[id];
+        SkinVertex out = placeOnScreen(v.position, v.normal, v, placements[which], view, cloudShade);
+        out.skin = throughClouds(out.offset, clouds, cloudReach, view);
+        return out;
     }
 
     fragment float4 glassFragment(SkinVertex in [[stage_in]], constant ViewConstants &view [[buffer(0)]]) {
@@ -384,11 +483,11 @@ extension Shaders {
         float3 toEye = -normalize(in.offset);
         float edge = pow(1.0 - saturate(dot(n, toEye)), 4.0);
         float mirrored = 0.07 + 0.80 * edge;
-        float3 color = surroundings(reflect(-toEye, n), view.sun.xyz, 0.12) * mirrored;
-        color += pow(saturate(dot(normalize(view.sun.xyz + toEye), n)), 500.0) * 3.0;
+        float3 color = surroundings(reflect(-toEye, n), 0.06, view) * mirrored;
+        color += pow(saturate(dot(normalize(view.sun.xyz + toEye), n)), 500.0) * 9.0 * in.open;
         float alpha = saturate(mirrored + 0.10);
         color = applyHaze(color / alpha, in.offset, view) * alpha;
-        return float4(saturate(color), alpha);
+        return float4(color, alpha) * in.skin;
     }
 
     // MARK: Propeller disc and flame
@@ -409,11 +508,13 @@ extension Shaders {
                                  device const AirframeVertex *vertices [[buffer(0)]],
                                  constant ViewConstants &view [[buffer(1)]],
                                  constant Placement *placements [[buffer(2)]],
-                                 constant float &isFlame [[buffer(3)]]) {
+                                 constant float &isFlame [[buffer(3)]],
+                                 texture2d<float> cloudShade [[texture(10)]],
+                                 texture2d<float> clouds [[texture(11)]], texture2d<float> cloudReach [[texture(12)]]) {
         AirframeVertex v = vertices[id];
         constant Placement &at = placements[which];
         if (isFlame > 0.5) { v.position[2] = v.skin + (v.position[2] - v.skin) * (0.45 + 0.55 * at.state.y); }
-        SkinVertex placed = placeOnScreen(v.position, v.normal, v, at, view);
+        SkinVertex placed = placeOnScreen(v.position, v.normal, v, at, view, cloudShade);
         GlowVertex out;
         out.position = placed.position;
         out.offset = placed.offset;
@@ -423,7 +524,9 @@ extension Shaders {
         out.tag = v.skin;
         out.level = isFlame > 0.5 ? at.state.y : at.extra.w;
         out.seed = at.extra.z;
-        out.fade = at.state.x;
+        float shown = throughClouds(float3(at.right.w, at.up.w, at.back.w), clouds, cloudReach, view);
+        out.fade = at.state.x * shown;
+        if (isFlame > 0.5) { out.level *= shown; }
         if (out.level < 0.01) { out.position = float4(0.0, 0.0, -1.0, 1.0); }
         return out;
     }

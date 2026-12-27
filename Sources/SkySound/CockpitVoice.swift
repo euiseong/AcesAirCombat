@@ -13,6 +13,7 @@ struct CockpitVoice {
     private var seekerPhase = 0.0
     private var throb = 0.0
     private var seekerFilter = StateFilter()
+    private var lockAge: Float = 0           // s since it locked
 
     // Radar warning.
     private var warningClock = 0.0           // s since the state changed
@@ -57,20 +58,22 @@ struct CockpitVoice {
         advance(&flapPhase, flapStep)
     }
 
-    /// Searching, the seeker mutters low and unevenly. Locked, it jumps to a steady, buzzing howl.
+    /// Searching, the seeker mutters low and unevenly, and no louder than it must. Locked, it jumps to a steady tone,
+    /// which steps back once it has been heard: it may last for minutes.
     private mutating func seeker(_ state: SeekerState, _ noise: inout Noise, _ paces: Paces,
                                  _ sampleRate: Float, _ busL: Samples, _ busR: Samples) {
-        let wanted: Float = state == .off ? 0 : (state == .locked ? 0.24 : 0.13)
+        lockAge = state == .locked ? lockAge + Float(blockFrames) / sampleRate : 0
+        let wanted: Float = state == .off ? 0 : (state == .locked ? mix(0.15, 0.075, clamp((lockAge - 1.2) / 0.8, 0, 1)) : 0.045)
         let gain = seekerLevel.ramp(to: wanted, pace: paces.quick)
         guard seekerLevel.value > 0 || gain.start > 0 else { return }
         if state != .off {
             let locked: Float = state == .locked ? 1 : 0
             seekerEdge += (locked - seekerEdge) * paces.smooth
-            seekerPitch += ((state == .locked ? 710 : 135) - seekerPitch) * paces.smooth
+            seekerPitch += ((state == .locked ? 590 : 135) - seekerPitch) * paces.smooth
         }
         let wander = (1 - seekerEdge) * 0.12 * sinTurn(Float(throb) * 0.5)
         let step = seekerPitch * (1 + wander) / sampleRate
-        let throbStep = mix(9, 31, seekerEdge) / sampleRate
+        let throbStep = mix(5, 24, seekerEdge) / sampleRate
         seekerFilter.tune(cutoff: mix(420, 1_700, seekerEdge), resonance: 1.4, sampleRate: sampleRate)
         let hiss = noise.block()
         let p0 = Float(seekerPhase), t0 = Float(throb)
@@ -78,7 +81,7 @@ struct CockpitVoice {
             let n = Float(i)
             let p = p0 + step * n
             let buzz = sinTurn(p) + 0.5 * sinTurn(2 * p + 0.1) + 0.33 * sinTurn(3 * p) + 0.2 * sinTurn(5 * p)
-            let throbbing = 1 - mix(0.65, 0.30, seekerEdge) * (0.5 + 0.5 * sinTurn(t0 + throbStep * n))
+            let throbbing = 1 - mix(0.45, 0.16, seekerEdge) * (0.5 + 0.5 * sinTurn(t0 + throbStep * n))
             let x = softClip(seekerFilter.lowPass(buzz + hiss[i] * mix(1.1, 0.35, seekerEdge)) * 1.1) * throbbing * gain.at(i)
             busL[i] += x * 0.62
             busR[i] += x * 0.78
@@ -89,7 +92,8 @@ struct CockpitVoice {
         if throb >= 2 { throb -= 2 }
     }
 
-    /// Search: a single chirp every 1.5 s. Tracking: five beeps a second. Launch: a fast two-tone alarm without pause.
+    /// Search: a single chirp every 1.5 s. Tracking: five beeps a second. Launch: a two-tone alarm, without pause until
+    /// nobody can have missed it, and then a short reminder every 0.9 s for as long as the missile flies.
     private mutating func radarWarning(_ state: RadarWarningState, _ paces: Paces,
                                        _ sampleRate: Float, _ busL: Samples, _ busR: Samples) {
         if state != warningState {
@@ -99,6 +103,7 @@ struct CockpitVoice {
         let clock = Float(warningClock)
         warningClock += Double(blockFrames) / Double(sampleRate)
         var isOn = false
+        var level: Float = 0.12
         switch state {
         case .silent: warningClock = 0
         case .search:
@@ -108,11 +113,13 @@ struct CockpitVoice {
             isOn = clock.truncatingRemainder(dividingBy: 0.2) < 0.10
             warningPitch = 1_480
         case .launch:
-            isOn = true
-            warningPitch = clock.truncatingRemainder(dividingBy: 0.125) < 0.0625 ? 1_880 : 1_410
+            let isFresh = clock < 1.35
+            isOn = isFresh || clock.truncatingRemainder(dividingBy: 0.9) < 0.18
+            if !isFresh { level = 0.085 }
+            warningPitch = clock.truncatingRemainder(dividingBy: 0.18) < 0.09 ? 1_320 : 990
         }
-        if warningClock > 600 { warningClock -= 600 }     // a whole number of every period above
-        let gain = warningLevel.ramp(to: isOn ? 0.17 : 0, pace: 0.45)
+        if warningClock > 602 { warningClock -= 600 }     // a whole number of the periods, near enough, and never fresh again
+        let gain = warningLevel.ramp(to: isOn ? level : 0, pace: 0.30)
         guard warningLevel.value > 0 || gain.start > 0 else { return }
         let step = warningPitch / sampleRate
         let p0 = Float(warningPhase)

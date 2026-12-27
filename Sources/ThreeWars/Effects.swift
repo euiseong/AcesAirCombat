@@ -15,17 +15,26 @@ struct Effects {
         var drag = 0.0
         var ground = -Double.infinity   // height of what the puff lies on, so that it never sinks in
         var seed: Float
+        var kind = Puff.Kind.cloud
+        var heat: Float = 0             // of gas that burns, see Puff
+        var cooling = 1.0               // s until little more than a third of the heat is left
+        var fall = 0.0                  // m/s^2, below zero for what rises
+        var turning: Float = 0          // rad/s
     }
 
     enum Trail: Hashable {
         case fire(Int), smoke(Int), vapor(Int), exhaust(Int), contrail(Int), scrape(Int), leftWheel(Int), rightWheel(Int)
     }
 
-    private static let limit = 5_500
+    static let limit = 5_500
     private static let sight = 14_000.0     // m, farther trails are not worth their puffs
 
     private var particles: [Particle] = []
     private var lastPuff: [Trail: Vec3] = [:]
+    var pieces: [Piece] = []        // see Blasts.swift
+    var blasts: [Blast] = []
+    var fires: [GroundFire] = []
+    var count: Int { particles.count }
     private var random = SeededRandom(seed: 11)
 
     // MARK: Things that happen
@@ -36,26 +45,23 @@ struct Effects {
             switch event {
             case .shellHit(target: let target, shooter: _, position: let place, caliber: let caliber):
                 let velocity = battle.combatants[target].velocity
-                let size = caliber / 20
-                add(place, velocity: velocity, life: 0.12, radius: 0.5 * size...1.6 * size, color: SIMD4(1, 0.72, 0.35, 1), glow: 1)
-                add(place, velocity: velocity * 0.7, life: 1.1, radius: 0.4 * size...2.6 * size, color: SIMD4(0.10, 0.10, 0.10, 0.5), drag: 1.5)
+                shellBurst(at: place, velocity: velocity, size: caliber / 20)
             case .shellHitGround(position: let place):
                 guard simd_distance(place, watcher) < 4_000 else { continue }
                 let isWater = battle.terrain.surface(x: place.x, z: place.z) == .water
                 add(place, velocity: Vec3(0, 7, 0), life: 0.9, radius: 0.5...2.6,
                     color: isWater ? SIMD4(0.80, 0.86, 0.90, 0.7) : SIMD4(0.30, 0.25, 0.18, 0.6), drag: 1.5)
             case .missileExploded(position: let place):
-                explosion(at: place, velocity: .zero, size: 0.55)
+                warhead(at: place, size: 0.55)
             case .flakBurst(position: let place):
-                add(place, velocity: .zero, life: 0.14, radius: 3...9, color: SIMD4(1, 0.6, 0.25, 1), glow: 1)
-                for _ in 0..<4 {
-                    add(place + scatter(3), velocity: scatter(3), life: 9, radius: 4...13, color: SIMD4(0.035, 0.032, 0.035, 0.75), drag: 0.8)
-                }
+                flak(at: place)
             case .destroyed(let id, by: _):
                 let craft = battle.combatants[id]
-                explosion(at: craft.position, velocity: craft.velocity * 0.5, size: min(craft.spec.length / 10, 3))
+                // One that has hit the ground is reported there as well, and leaves nothing in the air.
+                let hasCrashed = events.contains { if case .groundImpact(id, _) = $0 { true } else { false } }
+                if !hasCrashed { explosion(at: craft.position, velocity: craft.velocity * 0.6, size: min(craft.spec.length / 10, 3)) }
             case .groundImpact(let id, position: let place):
-                impact(at: place, size: min(battle.combatants[id].spec.length / 10, 3),
+                impact(at: place, velocity: battle.combatants[id].velocity, size: min(battle.combatants[id].spec.length / 10, 3),
                        onWater: battle.terrain.surface(x: place.x, z: place.z) == .water)
             case .gunFired(shooter: let id, mount: let mount):
                 let craft = battle.combatants[id]
@@ -72,46 +78,17 @@ struct Effects {
         }
     }
 
-    private mutating func explosion(at place: Vec3, velocity: Vec3, size: Double) {
-        for _ in 0..<14 {
-            add(place + scatter(3 * size), velocity: velocity + scatter(16 * size), life: between(0.5, 1.1), radius: 2 * size...8 * size,
-                color: SIMD4(1, 0.45, 0.10, 0.9), glow: 1, drag: 1.4)
-        }
-        for _ in 0..<16 {
-            add(place + scatter(4 * size), velocity: velocity * 0.6 + scatter(9 * size) + Vec3(0, 2, 0), life: between(4, 8), radius: 3 * size...16 * size,
-                color: SIMD4(0.05, 0.045, 0.04, 0.7), drag: 0.9)
-        }
-        // Burning pieces that fall away.
-        for _ in 0..<7 {
-            add(place, velocity: velocity + scatter(45), life: between(1.2, 2.6), radius: 0.4...0.7,
-                color: SIMD4(1, 0.5, 0.15, 1), glow: 1)
-        }
-    }
-
-    private mutating func impact(at place: Vec3, size: Double, onWater: Bool) {
-        if onWater {
-            for _ in 0..<26 {
-                add(place + scatter(4 * size) * Vec3(1, 0, 1), velocity: Vec3(between(-8, 8), between(18, 42), between(-8, 8)) * size.squareRoot(),
-                    life: between(1.6, 3), radius: 2 * size...9 * size, color: SIMD4(0.82, 0.88, 0.92, 0.75), drag: 0.9)
-            }
-            return
-        }
-        explosion(at: place, velocity: Vec3(0, 10, 0), size: 1.5 * size)
-        for step in 0..<30 {
-            add(place + scatter(5 * size), velocity: Vec3(between(-3, 3), between(5, 13), between(-3, 3)), life: between(12, 30),
-                radius: 4 * size...(14 + Double(step % 5) * 3) * size, color: SIMD4(0.04, 0.035, 0.03, 0.7), drag: 0.25)
-        }
-    }
-
     // MARK: Things that go on
 
     mutating func advance(_ battle: Battle, watcher: Vec3, dt: Double) {
         for index in particles.indices {
             particles[index].age += dt
             particles[index].velocity *= exp(-particles[index].drag * dt)
+            particles[index].velocity.y -= particles[index].fall * dt
             particles[index].position += particles[index].velocity * dt
         }
         particles.removeAll { $0.age >= $0.life }
+        burn(battle, watcher: watcher, dt: dt)
         for craft in battle.combatants where craft.status != .destroyed && simd_distance(craft.position, watcher) < Self.sight {
             trail(behind: craft, watcher: watcher)
             roll(craft)
@@ -128,10 +105,12 @@ struct Effects {
         let ground = craft.flight.undercarriage?.ground?.place.y ?? -.infinity
         if damage.onFire {
             lay(.fire(craft.id), to: tail, every: 5) { effects, place in
-                effects.add(place + effects.scatter(0.4), velocity: craft.velocity * 0.35, life: 0.35, radius: 1.0 * size...2.4 * size,
-                            color: SIMD4(1, 0.42, 0.08, 0.9), glow: 1, drag: 2)
+                effects.add(place + effects.scatter(0.4), velocity: craft.velocity * 0.35, life: effects.between(0.25, 0.5), radius: 0.9 * size...2.6 * size,
+                            color: SIMD4(0.05, 0.04, 0.035, 0.6), drag: 2, heat: 1.15, cooling: 0.35)
+                // Still alight as it leaves the aircraft, and smoke a moment later.
                 effects.add(place + effects.scatter(0.6), velocity: craft.velocity * 0.05 + Vec3(0, 1.5, 0), life: effects.between(4, 7),
-                            radius: 1.4 * size...8 * size, color: SIMD4(0.025, 0.025, 0.028, 0.75), ground: ground)
+                            radius: 1.4 * size...8 * size, color: SIMD4(0.025, 0.025, 0.028, 0.75), ground: ground,
+                            heat: Float(effects.between(0.5, 1.0)), cooling: 0.16)
             }
         } else if damage.engine < 0.6 || damage.structure < 0.35 {
             let weight = Float(0.25 + 0.5 * (1 - min(damage.engine, damage.structure)))
@@ -187,10 +166,11 @@ struct Effects {
 
     mutating func add(
         _ place: Vec3, velocity: Vec3, life: Double, radius: ClosedRange<Double>, color: SIMD4<Float>, glow: Float = 0, drag: Double = 0,
-        ground: Double = -.infinity
+        ground: Double = -.infinity, kind: Puff.Kind = .cloud, heat: Float = 0, cooling: Double = 1, fall: Double = 0
     ) {
         particles.append(Particle(position: place, velocity: velocity, life: life, radius: radius, color: color, glow: glow, drag: drag,
-                                  ground: ground, seed: Float(between(0, 1))))
+                                  ground: ground, seed: Float(between(0, 1)), kind: kind, heat: heat, cooling: cooling, fall: fall,
+                                  turning: Float(kind == .shard ? between(-14, 14) : kind == .cloud ? between(-0.4, 0.4) : 0)))
     }
 
     mutating func between(_ low: Double, _ high: Double) -> Double { .random(in: low...high, using: &random) }
@@ -204,15 +184,22 @@ struct Effects {
         return particles.map { particle in
             let t = particle.age / particle.life
             var color = particle.color
-            color.w *= Float(pow(1 - t, 1.3))
-            let light = particle.glow > 0 ? 1 : daylight
+            // Metal stays what it is until it is gone.
+            color.w *= particle.kind == .shard ? Float(min(1, (1 - t) * 5)) : Float(pow(1 - t, 1.3))
+            let shines = particle.glow > 0 || particle.kind == .flash || particle.kind == .spark || particle.kind == .pool
+            let light = shines ? 1 : daylight
             color *= SIMD4(light, light, light, 1)
-            let radius = lerp(particle.radius.lowerBound, particle.radius.upperBound, t.squareRoot())
+            // Burning gas has nearly all its size at once, and only drifts apart after that.
+            let growth = particle.heat > 0 ? 0.6 * (1 - exp(-particle.age / 0.13)) + 0.4 * t.squareRoot() : t.squareRoot()
+            let radius = lerp(particle.radius.lowerBound, particle.radius.upperBound, growth)
             var position = particle.position
-            position.y = max(position.y, particle.ground + 0.85 * radius)
+            if particle.kind == .cloud { position.y = max(position.y, particle.ground + 0.85 * radius) }
             return Puff(
                 position: position, radius: radius,
-                color: color, glow: particle.glow * Float(1 - 0.5 * t), seed: particle.seed
+                color: color, glow: particle.glow * Float(1 - 0.5 * t), seed: particle.seed, kind: particle.kind,
+                heat: particle.heat > 0 ? particle.heat * Float(exp(-particle.age / particle.cooling)) : 0,
+                spin: particle.seed * 6.283 + particle.turning * Float(particle.age),
+                streak: particle.kind == .spark ? particle.velocity * 0.035 : .zero
             )
         }
     }

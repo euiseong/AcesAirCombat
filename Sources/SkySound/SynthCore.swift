@@ -35,7 +35,6 @@ struct SynthState {
     private var meters = SynthMeters()
 
     // Voices.
-    private let waves: EngineWaves
     private var ownEngine = EngineVoice()
     private let otherEngines: UnsafeMutablePointer<EngineVoice>
     private var air = AirVoice()
@@ -48,6 +47,9 @@ struct SynthState {
 
     // Mixing.
     private let gameL: Samples, gameR: Samples, gameSend: Samples
+    private let blastL: Samples, blastR: Samples                // one-time sounds of the flight
+    private var blast: Float = 0                                // how loud they have been lately
+    private var makesRoom = Glide()
     private let interfaceL: Samples, interfaceR: Samples
     private let musicL: Samples, musicR: Samples, musicSend: Samples
     private let mainL: Samples, mainR: Samples, room: Samples
@@ -71,7 +73,6 @@ struct SynthState {
         self.settings = settings
         self.commands = commands
         self.report = report
-        waves = EngineWaves(in: memory)
         otherEngines = memory.items(slotCount, EngineVoice())
         let gunCount = slotCount * 2
         guns = memory.items(gunCount, GunVoice(in: memory))
@@ -79,6 +80,7 @@ struct SynthState {
         cues = memory.items(Self.cueVoices, CueVoice())
         music = MusicPlayer(sampleRate: sampleRate, in: memory)
         gameL = memory.floats(blockFrames); gameR = memory.floats(blockFrames); gameSend = memory.floats(blockFrames)
+        blastL = memory.floats(blockFrames); blastR = memory.floats(blockFrames)
         interfaceL = memory.floats(blockFrames); interfaceR = memory.floats(blockFrames)
         musicL = memory.floats(blockFrames); musicR = memory.floats(blockFrames); musicSend = memory.floats(blockFrames)
         mainL = memory.floats(blockFrames); mainR = memory.floats(blockFrames); room = memory.floats(blockFrames)
@@ -116,6 +118,7 @@ struct SynthState {
 
         for i in 0..<blockFrames {
             gameL[i] = 0; gameR[i] = 0; gameSend[i] = 0
+            blastL[i] = 0; blastR[i] = 0
             interfaceL[i] = 0; interfaceR[i] = 0
             musicL[i] = 0; musicR[i] = 0; musicSend[i] = 0
         }
@@ -128,9 +131,10 @@ struct SynthState {
             if cues[i].isInterface {
                 cues[i].render(noise: &noise, sampleRate: sampleRate, busL: interfaceL, busR: interfaceR, send: gameSend)
             } else if gameRuns {
-                cues[i].render(noise: &noise, sampleRate: sampleRate, busL: gameL, busR: gameR, send: gameSend)
+                cues[i].render(noise: &noise, sampleRate: sampleRate, busL: blastL, busR: blastR, send: gameSend)
             }
         }
+        if gameRuns { layBlastsOverGame() }
         cueCut.render(interfaceL, interfaceR)
 
         let tune = musicGate.ramp(open: !mixing.musicPaused, blocks: gateBlocks)
@@ -174,12 +178,27 @@ struct SynthState {
         report.post(meters)
     }
 
+    /// A blast numbs the ear for a moment: engine, wind and guns step back, and the blast stands out without being louder.
+    private mutating func layBlastsOverGame() {
+        var energy: Float = 0
+        for i in 0..<blockFrames { energy += blastL[i] * blastL[i] + blastR[i] * blastR[i] }
+        let level = (energy / Float(2 * blockFrames)).squareRoot()
+        blast = level > blast ? level : blast + (level - blast) * paces.slow
+        let room = makesRoom.ramp(to: 1.9 * max(0, blast - 0.04), pace: paces.quick)
+        for i in 0..<blockFrames {
+            let share = 1 / (1 + room.at(i))
+            gameL[i] = gameL[i] * share + blastL[i]
+            gameR[i] = gameR[i] * share + blastR[i]
+        }
+    }
+
     private mutating func renderGame(_ frame: UnsafePointer<SoundFrame>) {
         let outside = clamp(frame.pointee.exterior, 0, 1)
         let own = EngineVoice.Setting(
-            id: 0, sound: frame.pointee.engine, level: 0.55, pan: 0, doppler: 1, cutoff: mix(1_250, 5_500, outside)
+            id: 0, sound: frame.pointee.engine, level: 0.55, pan: 0, doppler: 1, cutoff: mix(1_700, 6_000, outside),
+            width: 1, labor: clamp(frame.pointee.labor, 0, 1)
         )
-        ownEngine.render(own, waves: waves, noise: &noise, paces: paces, sampleRate: sampleRate, busL: gameL, busR: gameR)
+        ownEngine.render(own, noise: &noise, paces: paces, sampleRate: sampleRate, busL: gameL, busR: gameR)
         air.render(frame, noise: &noise, paces: paces, sampleRate: sampleRate, busL: gameL, busR: gameR)
 
         for i in 0..<slotCount {
@@ -198,7 +217,7 @@ struct SynthState {
                 id: other.id, sound: sound, level: level, pan: other.pan * 0.9,
                 doppler: clamp(other.doppler, 0.4, 2.5), cutoff: cutoff
             )
-            otherEngines[i].render(setting, waves: waves, noise: &noise, paces: paces, sampleRate: sampleRate, busL: gameL, busR: gameR)
+            otherEngines[i].render(setting, noise: &noise, paces: paces, sampleRate: sampleRate, busL: gameL, busR: gameR)
             var gun = other.gun
             if !isHeard { gun.isFiring = false }
             // Guns carry farther than engines.
@@ -244,6 +263,8 @@ struct SynthState {
     /// Forgets every sound of the flight at once. Menu sounds and music go on.
     private mutating func resetFlight() {
         ownEngine = EngineVoice()
+        blast = 0
+        makesRoom = Glide()
         air = AirVoice()
         cockpit = CockpitVoice()
         ground = GroundVoice()

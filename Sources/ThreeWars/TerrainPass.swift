@@ -70,8 +70,8 @@ final class TerrainPass: ScenePass {
         let tolerance: Float
         let maxPatches: Int
 
-        /// Two pixels on a 1664-line display.
-        static let ahead = Sight(tolerance: 0.0013, maxPatches: 1_600)
+        /// A pixel and a half on a 1664-line display.
+        static let ahead = Sight(tolerance: 0.0009, maxPatches: 2_400)
         /// Smooth in a mirror, which shows the picture small.
         static let behind = Sight(tolerance: 0.004, maxPatches: 400)
     }
@@ -418,7 +418,7 @@ final class TerrainPass: ScenePass {
         descriptor.label = "Terrain \(look.land.rawValue)\(isPlain ? " plain" : isShadowed ? " with shadows" : "")"
         descriptor.vertexFunction = try library.makeFunction(name: isShadowed ? "shadedGroundVertex" : "groundVertex", constantValues: constants)
         descriptor.fragmentFunction = try library.makeFunction(name: "groundFragment", constantValues: constants)
-        descriptor.colorAttachments[0].pixelFormat = Renderer.colorFormat
+        descriptor.colorAttachments[0].pixelFormat = Renderer.lightFormat
         descriptor.depthAttachmentPixelFormat = Renderer.depthFormat
         descriptor.rasterSampleCount = Renderer.sampleCount
         return try device.makeRenderPipelineState(descriptor: descriptor)

@@ -28,6 +28,8 @@ enum SessionCheck {
         check("letters: none is missing after any number of window sizes", letterFaults())
         check("turn: the player hears why it goes no harder, but not again and again", turnHelpFaults())
         check("settings: the language is kept, and older files are read", languageFaults())
+        check("radar sound: each choice is kept, and can be made from the pause menu", radarSoundFaults())
+        check("explosions: fire turns to smoke, pieces stay above the ground, and all of it ends", explosionFaults())
         check("arcade: the setting reaches the flight, and is kept", arcadeFaults())
         check("logbook: flights from before the new name are still there", renamingFaults())
         print(isGood ? "\nALL CHECKS PASSED" : "\nPROBLEMS FOUND")
@@ -229,6 +231,52 @@ enum SessionCheck {
         }
         let tags: [([String], Language)] = [(["ko-KR", "en-US"], .korean), (["en-KR", "ko-KR"], .english), (["ja-JP", "ko-KR"], .korean), (["de-DE"], .english), ([], .english)]
         for (list, language) in tags where Language.first(of: list) != language { faults.append("a system in \(list) gives \(Language.first(of: list))") }
+        return faults
+    }
+
+    private static func radarSoundFaults() -> [String] {
+        var faults: [String] = []
+        for sound in RadarSound.allCases {
+            var settings = Settings()
+            settings.radarSound = sound
+            guard let data = try? JSONEncoder().encode(settings), let back = try? JSONDecoder().decode(Settings.self, from: data) else { return ["cannot be saved"] }
+            if back != settings { faults.append("\(sound) comes back as \(back.radarSound)") }
+        }
+        var flow = GameFlow(logbook: Logbook(), keepsRecords: false)
+        flow.jump(to: .paused, mission: "vietnam-us-1", fighter: "f4e")
+        for key in [Key.down, .down, .down, .enter, .down, .down, .down, .right] { flow.press(key) }
+        if flow.page != .settings { faults.append("the pause menu leads to \(flow.page)") }
+        if flow.logbook.settings.radarSound != .alarmOnly { faults.append("the right arrow gives \(flow.logbook.settings.radarSound)") }
+        flow.press(.escape)
+        if flow.page != .paused { faults.append("esc leads to \(flow.page), not back to the pause") }
+        return faults
+    }
+
+    /// Blows everything up at once and watches what becomes of it.
+    private static func explosionFaults() -> [String] {
+        guard let spec = Roster.aircraft("p51d")?.spec else { return ["no p51d"] }
+        var faults: [String] = []
+        let session = FlightSession(.freeFlight(for: spec), fighter: spec, settings: Settings(), start: .air, seed: 3)
+        let battle = session.sortie.battle, ground = battle.terrain, above = session.sortie.player.position
+        let floor = Vec3(above.x + 300, ground.height(x: above.x + 300, z: above.z), above.z)
+        for (name, isWater) in [("air", nil), ("ground", false), ("water", true)] as [(String, Bool?)] {
+            var effects = Effects()
+            if let isWater { effects.impact(at: floor, velocity: Vec3(60, -90, 0), size: 1.5, onWater: isWater) } else { effects.explosion(at: floor + Vec3(0, 400, 0), velocity: Vec3(120, 0, 0), size: 1.5) }
+            let first = effects.puffs(darkness: 0)
+            if !first.contains(where: { $0.kind == .flash }) || !first.contains(where: { $0.heat > 0.7 }) { faults.append("\(name): no flash or no fire") }
+            var most = 0, clock = 0.0
+            while clock < Effects.burningTime + 25 {
+                effects.advance(battle, watcher: above, dt: step)
+                clock += step
+                most = max(most, effects.count)
+                if effects.pieces.contains(where: { $0.position.y < ground.height(x: $0.position.x, z: $0.position.z) - 1 }) { faults.append("\(name): a piece sinks into the ground"); break }
+                if abs(clock - 4) < step / 2, effects.puffs(darkness: 0).contains(where: { $0.heat > 0.35 && $0.position.y > floor.y + 60 }) { faults.append("\(name): still burning in the air after 4 s") }
+            }
+            let left = effects.puffs(darkness: 0)
+            if !left.allSatisfy({ $0.position.x.isFinite && $0.radius.isFinite && $0.color.w.isFinite }) { faults.append("\(name): not a number") }
+            if !left.isEmpty || !effects.fires.isEmpty || !effects.pieces.isEmpty { faults.append("\(name): \(left.count) puffs left after \(Int(clock)) s") }
+            if most > Effects.limit / 3 { faults.append("\(name): \(most) puffs at once") }
+        }
         return faults
     }
 

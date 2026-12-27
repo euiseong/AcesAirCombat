@@ -648,7 +648,7 @@ struct AirframeBuilder {
                 // Lines at 18 % (spar) and 74 % (flaps, ailerons, rudder) of the chord.
                 let f = point.f
                 let v = f < 0.18 ? 0.5 + f / 0.36 : (f < 0.74 ? 1 + (f - 0.18) / 0.56 : 2 + (f - 0.74) / 0.52)
-                return Float2(row.distance / ribSpacing + 0.35, v)
+                return Float2(row.distance / ribSpacing + 0.35, v + 100)     // the shader tells wings from bodies by the hundred
             })
         }
         loft(rings, paints: [paint ?? skin], panels: panels, creases: creases, seamIsSharp: true)

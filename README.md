@@ -16,9 +16,9 @@ Swift와 Metal로 만들었고 외부 라이브러리를 쓰지 않습니다. �
 | --- | --- | --- |
 | ![라바울](docs/images/terrain-rabaul.jpg) | ![압록강과 신의주](docs/images/terrain-yalu.jpg) | ![땀다오 산줄기](docs/images/terrain-tamdao.jpg) |
 
-| P-51D 조종석 | F4U-1D 착륙 접근 | MiG-21MF 이륙 |
+| P-51D 간이 조종석 | F4U-1D 착륙 접근 | MiG-21MF 이륙 |
 | --- | --- | --- |
-| ![P-51D 조종석](docs/images/cockpit-p51d.jpg) | ![F4U-1D 착륙 접근](docs/images/landing-f4u.jpg) | ![MiG-21MF 이륙](docs/images/takeoff-mig21.jpg) |
+| ![P-51D 간이 조종석](docs/images/cockpit-p51d.jpg) | ![F4U-1D 착륙 접근](docs/images/landing-f4u.jpg) | ![MiG-21MF 이륙](docs/images/takeoff-mig21.jpg) |
 
 ## 즐길 거리
 
@@ -26,10 +26,13 @@ Swift와 Metal로 만들었고 외부 라이브러리를 쓰지 않습니다. �
 - **실제 지형:** 임무의 무대가 된 13개 지역을 200 km 사방씩 실제 높낮이, 해안선, 강, 숲과 농지로 만들었습니다. 지도에는 실제 지명이 나옵니다.
 - **바로 교전:** 비슷한 상대와 2 대 2로 바로 싸웁니다.
 - **자유 비행:** 적 없이 기체를 익히고 이륙과 착륙을 연습합니다.
-- **두 가지 조종석:** 기체마다 계기판을 따로 만든 실제 조종석과, 바깥이 넓게 보이는 간이 조종석이 있습니다. 백미러는 고증에 따라 있는 기체에만 달려 있습니다.
+- **두 가지 조종석:** 기체마다 계기판을 따로 만든 실제 조종석과, 틀이 가늘고 큰 계기 한 줄만 두어 바깥이 넓게 보이는 간이 조종석이 있습니다. 속도, 고도, 방향, 무장과 연료는 두 조종석 모두 화면에 글자로도 나오고, 간이 조종석에는 나침반 띠와 레이더 화면이 더해집니다. 백미러는 고증에 따라 있는 기체에만 달려 있습니다.
+- **구름과 빛:** 입체 구름과 그 그림자, 기체가 스스로에게 드리우는 그림자를 그립니다. 60fps를 지키기 어려우면 구름의 화질을 스스로 낮춥니다. 구름은 그림일 뿐이어서 적의 눈을 가리지는 않습니다.
+- **날씨:** 구름 한 점 없는 날부터 흐린 날까지, 출격할 때마다 무작위로 정해집니다. 같은 임무를 다시 해도 하늘이 달라집니다.
 - **지도와 경유점:** `M`으로 지도를 엽니다. 기지, 지형지물, 대공 진지와 경유점이 나오고 적기는 나오지 않습니다.
 - **난이도:** 쉬움, 보통, 어려움. 보통은 처음 하는 사람도 대부분의 임무를 이길 수 있게 맞췄습니다. 더 노련한 적을 원하면 어려움을 고르십시오.
 - **아케이드 모드:** 기총탄, 미사일, 연료가 떨어지지 않고 과녁이 조금 더 넓어집니다. **설정**의 `게임 방식`에서 켭니다.
+- **레이더 소리:** 탐지기 신호음과 미사일 경보음을 **설정**의 `레이더 소리`에서 켬, 미사일 경보만, 끔 가운데 고릅니다. 비행 중에도 `esc`를 누르고 바꿀 수 있습니다.
 - **한국어와 영어:** 처음에는 macOS의 언어를 따르고, **설정**의 `언어 · Language`에서 바꿀 수 있습니다.
 
 ### 전투기 20종
@@ -112,7 +115,7 @@ open "build/Ace's Air Combat.app"
 | `H` | 비행 마치기 |
 | `esc` | 일시 정지 |
 
-**선회할 때:** 조종간을 끝까지 당겼는데 더 돌지 않으면 날개나 조종간이 한계에 닿은 것입니다. 화면이 떨리고, 실제 조종석에서는 G 수치가 주황색으로 바뀝니다.
+**선회할 때:** 조종간을 끝까지 당겼는데 더 돌지 않으면 날개나 조종간이 한계에 닿은 것입니다. 화면이 떨리고, 조종석에서는 G 수치가 주황색으로 바뀝니다.
 느리면 `Tab`이나 하강으로 속도를 얻고, 너무 빨라 조종간이 무거우면 출력을 줄이십시오. 쉬움과 보통 난이도에서는 이유를 화면에 알려 줍니다.
 
 **이륙해서 가는 임무:** 편대와 호위할 폭격기는 집결점에서 기다립니다. 집결점에 닿고 그 고도까지 올라가야 임무가 시작되므로, 늦게 도착해도
@@ -201,7 +204,10 @@ scripts/make-maps.sh
 
 Choose an era, a side and a fighter, then fly missions set in the campaigns of history: Europe and the Pacific in 1944–45,
 Korea in 1950–53, Vietnam in 1965–72. There are 24 missions and 20 fighters, a quick two-against-two fight, and free flight
-for practicing take-offs and landings. Every aircraft has a cockpit of its own, with a simpler one that shows more of the sky.
+for practicing take-offs and landings. Every aircraft has a cockpit of its own, and a simpler one with slim frames and
+one row of large instruments that shows more of the sky. Speed, height, heading, guns and fuel are also written on the picture
+in both. The weather is drawn by lot for every sortie, from a sky without a cloud to a dull day. Clouds are only a picture:
+they do not hide you from the enemy. Where 60 frames per second cannot be held, the game draws them more simply by itself.
 
 The game follows the language of macOS: Korean where that comes before English in the system's list, English otherwise.
 **Settings → 언어 · Language** changes it at any time.
@@ -236,12 +242,15 @@ There are three difficulties. Normal is meant to let a newcomer win most of the 
 Every fighter may fly every mission of its theater, and can win it. In seven missions more friendly fighters go in with you.
 
 When the stick is all the way back and the aircraft will not turn any harder, the wing or the stick has reached its limit:
-the view shakes, and in the real cockpit the G figure turns orange. If you are slow, press `Tab` or dive for speed. If you
+the view shakes, and in both cockpits the G figure turns orange. If you are slow, press `Tab` or dive for speed. If you
 are so fast that the stick is heavy, reduce power.
 
 **Settings → Mode** switches to **Arcade**: rounds, missiles and fuel never run out, and targets are a little wider. Rounds that pass
 within a metre of an enemy count as hits, and missiles lock on further off the nose, heat seekers 1.75 times as far. It helps the player's aircraft only,
 works with every difficulty, and starts with the next flight.
+
+**Settings → Radar sound** turns the tones of the missile seeker and the radar warning on or off, or leaves only the alarm for a
+missile on its way to you. Press `esc` to change it during a flight.
 
 Times, places and aircraft types follow history, but the course of each fight is made up for the game, and no real pilots
 appear. Aircraft names and trademarks belong to their owners. This project has no connection with any manufacturer or force.

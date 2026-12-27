@@ -109,6 +109,28 @@ func envelope(_ signal: [Float]) -> [Float] {
     }
 }
 
+/// How strongly loudness beats between 8 and 70 times a second, as a share of it: the growl of an engine.
+func throb(_ clip: Clip) -> Double {
+    let levels = envelope(zip(clip.left, clip.right).map { 0.5 * ($0 + $1) })
+    let mean = Double(levels.reduce(0, +)) / Double(levels.count)
+    // Slower changes are taken out with a running mean, faster ones by averaging over 7 ms.
+    func smooth(_ span: Int) -> [Double] { (0..<(levels.count - 125)).map { start in Double(levels[start..<(start + span)].reduce(0, +)) / Double(span) } }
+    let quick = smooth(7), slow = smooth(125)
+    return (zip(quick, slow).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) } / Double(quick.count)).squareRoot() * 2.0.squareRoot() / mean
+}
+
+/// How far the noise between 1.2 and 8 kHz lies below the whole sound, in dB. Clean tones in that range do not count.
+func hissBelowAll(_ clip: Clip) -> Double {
+    let spectrum = Spectrum(zip(clip.left, clip.right).map { 0.5 * ($0 + $1) })
+    let width = max(1, Int(80 / spectrum.step))
+    var hiss = 0.0
+    for start in stride(from: Int(1_200 / spectrum.step), to: Int(8_000 / spectrum.step), by: width) {
+        // The middle one of many random bins is lower than their mean by the logarithm of 2.
+        hiss += spectrum.power[start..<(start + width)].sorted()[width / 2] * Double(width) / log(2)
+    }
+    return 10 * log10(spectrum.energy(from: 0, to: 24_000) / max(hiss, 1e-30))
+}
+
 /// How many times a signal starts up, seen in its envelope: it has to fall to a third of its usual peak in between.
 /// The envelope is averaged over 20 ms, so that neither noise nor a low tone counts as several bursts.
 func countBursts(_ signal: [Float]) -> Int {

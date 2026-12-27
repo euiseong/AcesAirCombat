@@ -17,10 +17,10 @@ struct RouteMarks {
         let tape: Float = 34
         if abs(off) <= 45 {
             let tip = SIMD2(hud.center.x + Float(off) * 4, tape - 19)
-            hud.fill([tip, tip + SIMD2(-6, -10), tip + SIMD2(6, -10)], color: Self.color)
+            hud.rimmed { $0.fill([tip, tip + SIMD2(-6, -10), tip + SIMD2(6, -10)], color: Self.color) }
         } else {
             let way: Float = off > 0 ? 1 : -1, tip = SIMD2(hud.center.x + way * 202, tape + 4)
-            hud.fill([tip, tip - SIMD2(way * 10, 6), tip - SIMD2(way * 10, -6)], color: Self.color)
+            hud.rimmed { $0.fill([tip, tip - SIMD2(way * 10, 6), tip - SIMD2(way * 10, -6)], color: Self.color) }
         }
     }
 
@@ -35,8 +35,10 @@ struct RouteMarks {
         let flag = Area(spot.x - 5, spot.y - 26, 10, 26)
         guard !closed.contains(where: flag.meets) else { return }
         let quiet = Self.color * SIMD4(1, 1, 1, 0.8)
-        hud.line(spot, spot - SIMD2(0, 16), width: 1.5, color: quiet)
-        hud.fill([spot - SIMD2(0, 26), spot - SIMD2(5, 21), spot - SIMD2(0, 16), spot - SIMD2(-5, 21)], color: quiet)
+        hud.rimmed { hud in
+            hud.line(spot, spot - SIMD2(0, 16), width: 1.5, color: quiet)
+            hud.fill([spot - SIMD2(0, 26), spot - SIMD2(5, 21), spot - SIMD2(0, 16), spot - SIMD2(-5, 21)], color: quiet)
+        }
         let text = "\(point.name)  \(CombatHUD.range(distance))", width = Typesetter.width(text, size: 12)
         let taken = taken + closed + (glass.map { [$0] } ?? [])
         func isFree(_ y: Float) -> Bool {

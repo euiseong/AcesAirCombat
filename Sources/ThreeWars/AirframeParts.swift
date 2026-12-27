@@ -151,6 +151,11 @@ extension AirframeBuilder {
             let start = Float3(x - 0.08, y - drop * t, from + (to - from) * t)
             rod(start, start + Float3(0.13, -0.02, 0.12), 0.036, to: 0.040, sides: 6, Paint(0x3B332E, gloss: 0.35))
         }
+        let length = to - from + 2.6
+        for sign: Float in [1, -1] {
+            marks.append(Mark(kind: .soot, center: Float3(sign * x, y - drop / 2 - 0.05, from + 0.05 + length / 2),
+                              u: Float3(0, -0.10, length / 2), v: Float3(0, -sign * (0.24 + drop / 2), 0), depth: 0.45))
+        }
     }
 
     // MARK: Jets

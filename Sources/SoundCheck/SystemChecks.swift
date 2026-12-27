@@ -473,7 +473,7 @@ func checkLiveMuted() {
 }
 
 /// Writes every sound, a short dogfight and all music as WAV files.
-func exportSounds(to folder: URL) {
+func exportSounds(to folder: URL, withoutMusic: Bool) {
     func save(_ name: String, _ clip: Clip) {
         let file = name.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined() + ".wav"
         do { try writeWAV(clip, to: folder.appendingPathComponent(file)) } catch { print("cannot write \(file): \(error.localizedDescription)") }
@@ -492,7 +492,7 @@ func exportSounds(to folder: URL) {
         studio.core.play(cue, at: place)
         save(name, studio.roll(Double(place.distance) / 340 + 4))
     }
-    for era in Era.allCases {
+    for era in Era.allCases where !withoutMusic {
         for piece in MusicPiece.allCases {
             let studio = Studio()
             studio.core.playMusic(piece, era: era)

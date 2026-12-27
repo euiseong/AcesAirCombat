@@ -37,8 +37,8 @@ final class Scenery {
     private static let cellSize = 256.0
     private static let slots = 512
     private static let slotCapacity = 1_024
-    static let farthest = 2_000.0
-    private static let thinning = 550.0
+    static let farthest = 2_700.0
+    private static let thinning = 750.0
     private static let shadowReach = 1_200.0
     /// The same two distances in the mirrors.
     private static let farthestBehind = 700.0
@@ -95,7 +95,7 @@ final class Scenery {
         self.noise = noise
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = "Scenery"
-        descriptor.colorAttachments[0].pixelFormat = Renderer.colorFormat
+        descriptor.colorAttachments[0].pixelFormat = Renderer.lightFormat
         descriptor.depthAttachmentPixelFormat = Renderer.depthFormat
         descriptor.rasterSampleCount = Renderer.sampleCount
         func makePipeline(isShadowed: Bool) throws -> MTLRenderPipelineState {
@@ -596,7 +596,8 @@ extension Shaders {
                                  constant ViewConstants &view [[buffer(0)]],
                                  const device PropPoint *points [[buffer(1)]],
                                  const device PropInstance *instances [[buffer(2)]],
-                                 constant PropBatch &batch [[buffer(3)]]) {
+                                 constant PropBatch &batch [[buffer(3)]],
+                                 texture2d<float> cloudShade [[texture(10)]]) {
         PropPoint point = points[id];
         PropInstance prop = instances[instance];
         float4 look = unpack_unorm4x8_to_float(prop.look);   // the fourth part is the slope, for the shadow
@@ -613,7 +614,7 @@ extension Shaders {
 
         float3 tint = mix(batch.tintLow.rgb, batch.tintHigh.rgb, look.z);
         float3 albedo = mix(point.color.rgb, point.color.rgb * tint, point.color.a);
-        float sunny = saturate(dot(normal, view.sun.xyz) * 0.85 + 0.15);
+        float3 sunny = saturate(dot(normal, view.sun.xyz) * 0.85 + 0.15) * underClouds(cloudShade, base, 0.0, view) * sunTint(view.sun.y);
         PropVertex out;
         out.position = view.viewProjection * float4(offset, 1.0);
         out.haze = applyHaze(float3(0.0), offset, view);
@@ -638,7 +639,7 @@ extension Shaders {
         float foliage = 1.0 + in.leafy * (1.25 * (n.g - 0.52) + 0.7 * (n.b - 0.5) + 0.6 * (n.a - 0.5));
         float3 color = in.color;
         if (shadowed) { color -= in.sunlit * hiddenSun(in.offset, dfdx(in.offset), dfdy(in.offset), which, shadows, outlines); }
-        return float4(saturate(color * max(foliage, 0.2) + in.haze), 1.0);
+        return float4(max(color * max(foliage, 0.2) + in.haze, 0.0), 1.0);
     }
     """
 }

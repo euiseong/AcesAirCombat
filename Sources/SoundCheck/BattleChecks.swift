@@ -178,3 +178,33 @@ private func fight(for spec: AircraftSpec) -> Sortie? {
     }
     return nil
 }
+
+/// The engine alone at three settings, then the start of a real fight with all it brings.
+func exportEngines(to folder: URL) {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    func save(_ name: String, _ clip: Clip) {
+        do { try writeWAV(clip, to: folder.appendingPathComponent(name + ".wav")) } catch { print("cannot write \(name): \(error.localizedDescription)") }
+    }
+    let fighters = Era.allCases.flatMap { era in Side.allCases.flatMap { Roster.fighters(era: era, side: $0) } }.map(\.spec)
+    DispatchQueue.concurrentPerform(iterations: fighters.count) { index in
+        let spec = fighters[index]
+        for power in [0, 0.6, 1] as [Float] {
+            let studio = Studio()
+            studio.core.post(soundFrame { $0.engine = EngineSound(tone: .suggested(for: spec), power: power) })
+            studio.roll(1)
+            save("\(spec.id)-\(Int(power * 100))", studio.roll(4))
+        }
+        var sortie = Sortie(Mission.skirmish(for: spec), fighter: spec, terrain: OpenSea(theater: spec.theater), autopilot: true, seed: 11)
+        var stage = SoundStage()
+        for _ in 0..<(10 * 60) {
+            stage.advance {
+                sortie.step(player: PilotCommand())
+                var battle = sortie.battle
+                battle.player = sortie.player.id
+                return battle
+            }
+        }
+        save("\(spec.id)-flight", stage.studio.tape)
+    }
+    print("wrote engines to \(folder.path)")
+}

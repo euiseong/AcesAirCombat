@@ -13,7 +13,6 @@ enum HUDAlignment { case left, center, right }
 /// Pictures that shapes can be filled with.
 enum HUDPicture {
     case map    // SceneFrame.map
-    case rear   // the view behind, drawn when SceneFrame.rear is set
 }
 
 struct HUDText {
@@ -25,7 +24,7 @@ struct HUDText {
     /// Drawn round the letters. The dark one keeps light text readable against cloud and snow.
     var rim = darkRim
 
-    static let darkRim = SIMD4<Float>(0, 0, 0, 0.42)
+    static let darkRim = SIMD4<Float>(0, 0, 0, 0.66)
 }
 
 /// A 2D drawing list in points, origin at the top left, y down.
@@ -39,6 +38,17 @@ struct HUDCanvas {
 
     var center: SIMD2<Float> { size / 2 }
 
+    /// How far the dark round `rimmed` marks reaches; 0 while they themselves are drawn.
+    private var rim: Float = 0
+
+    /// Draws marks with a dark edge, so that they stand out against white cloud as well. For lines, arcs and `fill`.
+    mutating func rimmed(_ draw: (inout HUDCanvas) -> Void) {
+        rim = 1.3
+        draw(&self)
+        rim = 0
+        draw(&self)
+    }
+
     /// A point on a dial: `angle` in radians clockwise from 12 o'clock.
     static func onDial(_ center: SIMD2<Float>, radius: Float, angle: Float) -> SIMD2<Float> {
         center + radius * SIMD2(sin(angle), -cos(angle))
@@ -48,8 +58,8 @@ struct HUDCanvas {
         let along = b - a
         let length = simd_length(along)
         guard length > 0 else { return }
-        let side = SIMD2(-along.y, along.x) / length * (width / 2)
-        fill([a + side, b + side, b - side, a - side], color: color)
+        let side = SIMD2(-along.y, along.x) / length * (width / 2 + rim), end = along / length * rim
+        add([a + side - end, b + side + end, b - side + end, a - side - end], color: color)
     }
 
     /// An arc between two dial angles.
@@ -57,12 +67,12 @@ struct HUDCanvas {
         _ center: SIMD2<Float>, radius: Float, from start: Float, to end: Float, width: Float = 1.5, color: SIMD4<Float>
     ) {
         let steps = max(6, Int(abs(end - start) * radius.squareRoot() * 2.2))
-        let inner = radius - width / 2
-        let outer = radius + width / 2
+        let inner = radius - width / 2 - rim
+        let outer = radius + width / 2 + rim
         for i in 0..<steps {
             let a = start + (end - start) * Float(i) / Float(steps)
             let b = start + (end - start) * Float(i + 1) / Float(steps)
-            fill([
+            add([
                 Self.onDial(center, radius: outer, angle: a), Self.onDial(center, radius: outer, angle: b),
                 Self.onDial(center, radius: inner, angle: b), Self.onDial(center, radius: inner, angle: a),
             ], color: color)
@@ -84,7 +94,14 @@ struct HUDCanvas {
 
     /// Any convex outline.
     mutating func fill(_ outline: [SIMD2<Float>], color: SIMD4<Float>) {
+        guard rim > 0, !outline.isEmpty else { return add(outline, color: color) }
+        let middle = outline.reduce(.zero, +) / Float(outline.count)
+        add(outline.map { $0 + ($0 - middle) / max(simd_length($0 - middle), 0.01) * 1.6 * rim }, color: color)
+    }
+
+    private mutating func add(_ outline: [SIMD2<Float>], color: SIMD4<Float>) {
         guard outline.count >= 3 else { return }
+        let color = rim > 0 ? SIMD4(0, 0, 0, 0.5 * color.w) : color
         func vertex(_ p: SIMD2<Float>) -> HUDVertex { HUDVertex(position: p, uv: SIMD2(-1, -1), color: color) }
         for i in 1..<(outline.count - 1) {
             shapes.append(vertex(outline[0]))

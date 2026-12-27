@@ -99,7 +99,7 @@ enum Snapshot {
             Charts.finish(mission.region)
             picture = game.frame(canvas: canvas)
         }
-        DemoScene.apply(options.demo, to: &picture)
+        DemoScene.apply(options.demo, to: &picture, in: (isGame ? game.session : nil)?.sortie.battle ?? session.sortie.battle)
         if !options.showsHUD { picture.hud = HUDCanvas() }
         if let watched, let craft = game.session?.sortie.battle.combatants[watched] {
             let away = simd_normalize(Vec3(0.8, 0.25, 0.6))

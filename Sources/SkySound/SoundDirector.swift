@@ -231,6 +231,7 @@ public struct SoundDirector {
         let readout = me.flight.readout
         frame.engine = engine(of: me)
         frame.airspeed = Float(readout.indicatedAirspeed)
+        frame.labor = Float(max((abs(readout.loadFactor) - 1.3) / 5, 0.7 * smoothstep(abs(readout.wingUse), edge0: 0.4, edge1: 0.95)).clamped(0, 1))
         frame.turbulence = Float((0.5 * state.gear + 0.35 * state.flaps + 0.6 * state.airbrake).clamped(0, 1))
         frame.buffet = Float(Self.buffet(spec: me.spec, state: state, readout: readout))
         let worst = min(me.damage.structure, me.damage.controls, me.damage.leftWing, me.damage.rightWing)

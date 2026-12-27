@@ -28,6 +28,7 @@ struct Reflector {
     var right: SIMD4<Float>
     var up: SIMD4<Float>
     var color: SIMD4<Float>
+    var layer = SIMD4<Float>.zero       // x: 1 for the dark round the marks, 0 for their light
 }
 
 /// The picture a gunsight throws onto its glass, focused at infinity: it stays on the line of the guns wherever the

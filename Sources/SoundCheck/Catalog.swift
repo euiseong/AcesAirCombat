@@ -50,6 +50,11 @@ let plainV12 = EngineTone.piston(cylinders: 12, ratedRPM: 3_000, propGearing: 0.
 let plainRadial = EngineTone.piston(cylinders: 18, ratedRPM: 2_700, propGearing: 0.5, blades: 4, idleRPM: 700)
 let plainJet = EngineTone.jet(whineHertz: 2_500, idleSpool: 0.6, whineLevel: 0.5, roarHertz: 400)
 
+extension EngineTone {
+    /// Strokes per second at full power: every cylinder on every second turn.
+    var firing: Double { Double(ratedRPM) / 120 * Double(cylinders) }
+}
+
 func soundFrame(_ change: (inout SoundFrame) -> Void) -> SoundFrame {
     var frame = SoundFrame()
     change(&frame)

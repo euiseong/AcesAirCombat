@@ -80,8 +80,11 @@ struct Game {
             case .fly(let mission, fighter: let id, start: let start):
                 guard let fighter = Roster.aircraft(id)?.spec else { continue }
                 sorties += 1
+                let seed = options.seed &+ sorties &* 104_729
+                // Another sky every time, except in a test picture.
+                let weather = Weather(for: mission, amount: options.clouds, seed: options.snapshotPath == nil ? .random(in: 0 ... .max) : seed)
                 var started = FlightSession(mission, fighter: fighter, settings: flow.logbook.settings, start: start, autopilot: options.autopilot,
-                                            seed: options.seed &+ sorties &* 104_729)
+                                            weather: weather, seed: seed)
                 started.sound = sound
                 started.scripted?.landsOnBelly = options.landsOnBelly
                 session = started
@@ -113,6 +116,7 @@ struct Game {
         let settings = flow.logbook.settings
         sound.effectsVolume = settings.effectsVolume
         sound.musicVolume = settings.musicVolume
+        sound.cockpitTones = settings.radarSound == .all ? .all : settings.radarSound == .alarmOnly ? .alarmOnly : .none
         // The menu opened in flight belongs to the flight, which waits in silence.
         let isWaiting = session != nil && !isFlying
         if isWaiting || !hasFocus {

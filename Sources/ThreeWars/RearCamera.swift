@@ -50,14 +50,10 @@ struct RearCamera {
         return SIMD2(0.5 + 0.5 * simd_dot(way, right) / (edge * Float(RearView.aspect)), 0.5 - 0.5 * simd_dot(way, up) / edge)
     }
 
-    /// One for each type, worked out once: for the mirrors of the simple cockpit, and for those of the real one.
-    static func fitted(to id: String) -> RearCamera? { all[id] }
-    static func hung(in id: String) -> RearCamera? { allHung[id] }
+    /// One for each type and each of its cockpits, worked out once.
+    static func of(_ id: String, _ style: CockpitStyle) -> RearCamera? { all[style]?[id] }
 
-    private static let all: [String: RearCamera] = AircraftShapes.fighters.reduce(into: [:]) { all, shape in
-        all[shape.id] = RearCamera(for: CockpitMirror.fitted(to: shape.id))
-    }
-    private static let allHung: [String: RearCamera] = AircraftShapes.fighters.reduce(into: [:]) { all, shape in
-        all[shape.id] = RearCamera(for: CockpitMirror.hung(in: shape.id))
+    private static let all: [CockpitStyle: [String: RearCamera]] = CockpitStyle.allCases.reduce(into: [:]) { all, style in
+        all[style] = AircraftShapes.fighters.reduce(into: [:]) { $0[$1.id] = RearCamera(for: CockpitMirror.of($1.id, style)) }
     }
 }

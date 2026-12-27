@@ -45,12 +45,17 @@ enum MenuCheck {
         pages += [("departure", flow(.departure, "free", "f4e")), ("full logbook", flow(.logbook, book: full)), ("done missions", flow(.mission, book: full))]
         for choice in 0..<Difficulty.allCases.count {
             var book = Logbook()
+            book.settings.radarSound = RadarSound.allCases[choice]
             book.settings.difficulty = Difficulty.allCases[choice]
             book.settings.isArcade = choice == 1
             (book.settings.pullIsUpArrow, book.settings.realCockpit) = (choice == 0, choice == 1)
             book.settings.language = choice == 0 ? nil : Language.current
             pages += [("settings \(choice)", flow(.settings, book: book)), ("controls \(choice)", flow(.controls, book: book))]
         }
+        var paused = flow(.paused, "vietnam-us-1")
+        pages.append(("paused", paused))
+        for key in [Key.down, .down, .down, .enter] { paused.press(key) }
+        pages.append(("settings in flight", paused))
         return pages
     }
 

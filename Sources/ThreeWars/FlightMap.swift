@@ -23,7 +23,7 @@ struct FlightMap {
     let darkness: Double
     /// Autopilot and clock, for the large map, which covers the usual place for them.
     let status: String?
-    /// Where the small one lies, if not in its usual place over the simple cockpit: see `corner`.
+    /// Where the small one lies, if not in its usual place in the views from outside: see `corner`.
     var place: Area?
     /// Those to be guarded, where they are now, while the way goes along with them.
     var formation: RoutePoint?
@@ -73,9 +73,9 @@ struct FlightMap {
         return Area(20, 78, min(widest, max(country, 700 * unit)), height)
     }
 
-    /// The place of the small one. Over the simple cockpit it stands at the right edge, between the radar scope and the
-    /// gauges. In the real cockpit it lies in the lower right corner, on the wall of the cockpit, where it hides neither
-    /// the sky nor a mirror: `glasses` are the mirrors as they hang while the pilot looks ahead, and under a long one
+    /// The place of the small one. In the views from outside it stands at the right edge, between the radar scope and the
+    /// gauges. In a cockpit it lies in the lower right corner, on the wall of the cockpit, where it hides neither the sky
+    /// nor a mirror: `glasses` are the mirrors as they hang while the pilot looks ahead, and under a long one
     /// that reaches down so far the map is smaller.
     static func corner(in canvas: SIMD2<Float>, onWall: Bool, clear glasses: [Area] = []) -> Area {
         if onWall {

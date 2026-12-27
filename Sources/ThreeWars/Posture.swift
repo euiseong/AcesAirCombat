@@ -2,7 +2,7 @@ import Foundation
 import simd
 import SkyCore
 
-/// How the pilot sits in the real cockpit while he looks ahead: bent forward from the place the cockpit was drawn round,
+/// How the pilot sits while he looks ahead, in the real cockpit: bent forward from the place the cockpit was drawn round,
 /// so that the frame of the windscreen stands near the edge of the picture and the sky fills more of it. He sits back to
 /// read the dials below him and to look over his shoulder.
 struct Posture {
@@ -25,6 +25,11 @@ struct Posture {
 
     /// From the eye of the pilot who sits upright to the one that looks ahead, body axes.
     var shift: Vec3 { Vec3(0, rise, -lean) }
+
+    /// In the simple cockpit he sits upright and looks straight ahead: it is built round that eye.
+    static let upright = Posture(lean: 0, down: 0)
+
+    static func of(_ id: String, _ style: CockpitStyle) -> Posture { style == .simple ? upright : of(id) }
 
     static func of(_ id: String) -> Posture {
         var posture = table[id] ?? Posture(lean: 0.14)

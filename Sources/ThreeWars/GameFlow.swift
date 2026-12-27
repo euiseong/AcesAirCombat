@@ -216,7 +216,7 @@ struct GameFlow {
         (tr("활주로에서 이륙", "Take off from the runway"), tr("집결점까지 날아가면 편대가 합류", "Your flight joins you at the assembly point"), .runway),
     ] }
     private static var pauseEntries: [(title: String, note: String)] { [
-        (tr("계속 비행", "Resume"), ""), (tr("처음부터 다시", "Start over"), ""), (tr("조작법", "Controls"), ""), (tr("비행 끝내기", "End the flight"), ""),
+        (tr("계속 비행", "Resume"), ""), (tr("처음부터 다시", "Start over"), ""), (tr("조작법", "Controls"), ""), (tr("설정", "Settings"), ""), (tr("비행 끝내기", "End the flight"), ""),
     ] }
     private static var resultEntries: [(title: String, note: String)] { [
         (tr("다시 출격", "Fly again"), ""), (tr("다른 임무 고르기", "Choose another mission"), ""), (tr("처음 화면", "Title page"), ""),
@@ -238,7 +238,7 @@ struct GameFlow {
         case .briefing: return Self.briefingEntries.count
         case .paused: return Self.pauseEntries.count
         case .result: return Self.resultEntries.count
-        case .settings: return 7
+        case .settings: return 8
         case .flight, .logbook, .controls: return 0
         }
     }
@@ -286,6 +286,7 @@ struct GameFlow {
             case 0: resume()
             case 1: fly()
             case 2: open(.controls)
+            case 3: open(.settings)
             default: requests.append(.endFlight)
             }
         case .result:
@@ -315,9 +316,13 @@ struct GameFlow {
             settings.difficulty = all[(index + step + all.count) % all.count]
         case 1: settings.isArcade.toggle()
         case 2: settings.effectsVolume = Self.stepped(settings.effectsVolume, step)
-        case 3: settings.musicVolume = Self.stepped(settings.musicVolume, step)
-        case 4: settings.pullIsUpArrow.toggle()
-        case 5: settings.realCockpit.toggle()
+        case 3:
+            let all = RadarSound.allCases
+            let index = all.firstIndex(of: settings.radarSound) ?? 0
+            settings.radarSound = all[(index + step + all.count) % all.count]
+        case 4: settings.musicVolume = Self.stepped(settings.musicVolume, step)
+        case 5: settings.pullIsUpArrow.toggle()
+        case 6: settings.realCockpit.toggle()
         default:
             let all: [Language?] = [nil] + Language.allCases
             let index = all.firstIndex(of: settings.language) ?? 0
@@ -417,6 +422,7 @@ struct GameFlow {
                  settings.isArcade ? tr("무기와 연료가 무제한이고, 과녁이 넓어 맞히기 쉽습니다.", "Weapons and fuel never run out, and targets are easier to hit.")
                      : tr("탄약과 연료가 떨어지고, 과녁은 실제 크기입니다.", "Ammunition and fuel run out, and targets are their real size.")),
                 (tr("효과음", "Effects") + "   \(Int((settings.effectsVolume * 100).rounded()))%", tr("엔진, 무기, 경고음", "Engine, weapons, warnings")),
+                (tr("레이더 소리", "Radar sound") + "   \(settings.radarSound.title)", settings.radarSound.note),
                 (tr("음악", "Music") + "   \(Int((settings.musicVolume * 100).rounded()))%", tr("메뉴와 브리핑", "Menus and briefings")),
                 (tr("위쪽 화살표", "Up arrow") + "   " + (settings.pullIsUpArrow ? tr("기수 들기", "Nose up") : tr("기수 내리기", "Nose down")),
                  settings.pullIsUpArrow ? tr("화면 방향대로 움직입니다.", "The nose goes the way the arrow points.")
@@ -430,7 +436,10 @@ struct GameFlow {
                      : tr("macOS의 언어와 상관없이 씁니다.", "Whatever the language of macOS is.")),
             ], focus: focus, at: SIMD2(margin, top), width: 460 * unit)
             paintMapCredits(&painter, top: top)
-            painter.footer(tr("←  →  바꾸기      esc  뒤로", "←  →  change      esc  back"))
+            // From the pause menu: sound changes at once, but the flight goes on as it began.
+            let inFlight = trail.contains { $0.page == .paused }
+            painter.footer(tr("←  →  바꾸기      esc  뒤로", "←  →  change      esc  back")
+                + (inFlight ? tr("      소리와 언어는 바로, 나머지는 다음 출격부터 바뀝니다", "      Sound and language change at once, the rest with the next flight") : ""))
         case .flight:
             break
         }

@@ -9,11 +9,18 @@ enum Cockpits {
 
     static func has(_ id: String) -> Bool { all[id] != nil }
 
-    static func build(_ id: String) -> CockpitBuilder? {
+    static func build(_ id: String, _ style: CockpitStyle = .real) -> CockpitBuilder? {
         guard let recipe = all[id] else { return nil }
         var builder = CockpitBuilder(recipe.lettering)
-        recipe.build(&builder)
-        for mirror in CockpitMirror.hung(in: id) { builder.mirror(mirror, from: Float3(Posture.of(id).shift)) }
+        switch style {
+        case .real:
+            recipe.build(&builder)
+            for mirror in CockpitMirror.hung(in: id) { builder.mirror(mirror, from: Float3(Posture.of(id).shift)) }
+        case .simple:
+            guard let simple = SimpleCockpit.of(id) else { return nil }
+            simple.build(&builder)
+            for mirror in CockpitMirror.open(in: id) { simple.hang(mirror, &builder) }
+        }
         builder.finish()
         return builder
     }

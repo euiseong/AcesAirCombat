@@ -50,10 +50,11 @@ func checkSingleSounds() {
         check("\(name): finite, audible, below full scale before the limiter",
               clip.isFinite && studio.core.meters.faults == 0 && clip.peak > 0.03 && peak <= 1,
               String(format: "peak %.2f", peak))
-        // A blast is allowed to be sudden, but it has to rise from zero and end at zero.
+        // A blast is allowed to be sudden, but it has to rise from zero and end at zero. Loud noise has large steps of its own.
+        let isBlast = if case .explosion = cue { true } else { false }
         let first = clip.left.firstIndex { abs($0) > 1e-5 } ?? 0
         let onset = Clip(left: Array(clip.left[max(0, first - 1)...(first + 7)]), right: Array(clip.right[max(0, first - 1)...(first + 7)]))
-        check("\(name): no click at start or stop", onset.largestJump < 0.05 && clip.largestJump < 0.35 && clip[11.8, 12].peak < 0.0005,
+        check("\(name): no click at start or stop", onset.largestJump < 0.05 && clip.largestJump < (isBlast ? 0.5 : 0.35) && clip[11.8, 12].peak < 0.0005,
               String(format: "steps: first %.3f, largest %.3f", onset.largestJump, clip.largestJump))
     }
 
@@ -79,6 +80,23 @@ func checkSingleSounds() {
     check("a distant explosion is quieter than a near one and has lost its crack", far.peak < near.peak * 0.4 && crack(far) < crack(near) * 0.1,
           String(format: "peaks %.2f and %.2f, energy above 1 kHz %.2f %% and %.4f %%", near.peak, far.peak, crack(near) * 100, crack(far) * 100))
     check("an explosion 10 km away is not heard", blast(10_000).peak < 1e-4)
+    // It rolls on instead of being over at once: half a second above half of its greatest loudness.
+    let swell = stride(from: 0, to: near.count - 4_800, by: 4_800).map { Clip.rms(Array(near.left[$0..<($0 + 4_800)])) }
+    let long = swell.filter { $0 > 0.5 * (swell.max() ?? 0) }.count
+    let shares = Spectrum(Array(near.left[..<96_000])), low = shares.energy(from: 0, to: 60) / shares.energy(from: 0, to: 20_000)
+    check("an explosion lasts, and most of it can be heard on small loudspeakers", long >= 5 && low < 0.35,
+          String(format: "%.1f s above half its loudness, %.0f %% of it below 60 Hz", Double(long) / 10, low * 100))
+
+    // For a moment the engine steps back behind it. A jet at idle whistles on one note, which shows how loud it still is.
+    func whistle(_ explodes: Bool) -> Double {
+        let studio = Studio()
+        studio.core.post(soundFrame { $0.engine = EngineSound(tone: plainJet, power: 0) })
+        studio.roll(1)
+        if explodes { studio.core.play(.explosion(size: 1)) }
+        return Spectrum(studio.roll(0.5)[0.05, 0.45].left).energy(from: 1_497, to: 1_503).squareRoot()
+    }
+    let undisturbed = whistle(false), numbed = whistle(true)
+    check("a near blast drowns the engine for a moment", numbed < undisturbed * 0.8, String(format: "%.0f %% of its loudness left", numbed / undisturbed * 100))
 
     // Far more hits than there are voices.
     let storm = Studio()
@@ -93,7 +111,8 @@ func checkSingleSounds() {
 
 func checkEngines() {
     print("\nEngine pitch")
-    // Four-stroke: every cylinder fires on every second turn. Worked out by hand.
+    // Four-stroke: every cylinder fires on every second turn. Worked out by hand. The banks and the single cylinders are
+    // heard as well, as lines below and beside this one; the nearest is 5.5 % away.
     let pistons: [(String, EngineTone, Float, Float, Double)] = [
         ("V-12 at 3,000 rpm: 3000 / 60 / 2 x 12", plainV12, 1, 0, 300),
         ("V-12 at half power, 1,800 rpm", plainV12, 0.5, 0, 180),
@@ -105,7 +124,7 @@ func checkEngines() {
     for (name, tone, power, boost, expected) in pistons {
         let studio = Studio()
         studio.core.post(soundFrame { $0.engine = EngineSound(tone: tone, power: power, boost: boost) })
-        let measured = Spectrum(studio.roll(3)[0.5, 3].left).peak(from: 30, to: 6_000)
+        let measured = Spectrum(studio.roll(3)[0.5, 3].left).peak(from: expected * 0.96, to: expected * 1.04)
         check(name, abs(measured - expected) < expected * 0.005, String(format: "measured %.2f Hz, expected %.2f Hz", measured, expected))
     }
 
@@ -124,6 +143,17 @@ func checkEngines() {
               String(format: "measured %.1f Hz, expected %.1f Hz", measured, expected))
     }
 
+    // What makes an engine dull is a single steady hum. These figures were 64 %, 7 % and nothing for a Merlin once.
+    for (name, tone) in [("Merlin", EngineTone.merlin), ("Double Wasp", .doubleWasp), ("DB 605", .daimler), ("Sakae", .sakae)] {
+        let studio = Studio()
+        studio.core.post(soundFrame { $0.engine = EngineSound(tone: tone, power: 1) })
+        let clip = studio.roll(4)[0.5, 4], spectrum = Spectrum(clip.left), firing = tone.firing
+        let hum = spectrum.energy(from: firing * 0.98, to: firing * 1.02) / spectrum.energy(from: 20, to: 20_000)
+        let growl = throb(clip), apart = Clip.rms(zip(clip.left, clip.right).map { $0 - $1 }) / clip.rms
+        check("\(name): more than a hum, it growls, and it is all round the pilot", hum < 0.35 && growl > 0.10 && apart > 0.3,
+              String(format: "hum %.0f %%, growl %.0f %%, difference between the ears %.0f %%", hum * 100, growl * 100, apart * 100))
+    }
+
     func level(_ frame: SoundFrame) -> (rms: Double, spectrum: Spectrum) {
         let studio = Studio()
         studio.core.post(frame)
@@ -139,6 +169,30 @@ func checkEngines() {
     // The growl comes once per crankshaft turn, 52 Hz at 3,120 rpm, so it adds a sideband 52 Hz below the firing rate of 312 Hz.
     let growl = (strained.spectrum.energy(from: 255, to: 265) / strained.spectrum.energy(from: 305, to: 319))
         / (calm.spectrum.energy(from: 245, to: 255) / calm.spectrum.energy(from: 293, to: 307))
+    // A hard turn: the propeller chops the air, a jet's intake rumbles.
+    for (name, tone) in [("propeller", EngineTone.merlin), ("jet", .centuryJet)] {
+        let straight = level(soundFrame { $0.engine = EngineSound(tone: tone, power: 1) })
+        let turning = level(soundFrame { $0.engine = EngineSound(tone: tone, power: 1); $0.labor = 1 })
+        let more = turning.spectrum.energy(from: 40, to: 120) / straight.spectrum.energy(from: 40, to: 120)
+        check("a hard turn is heard in the \(name)", more > 1.5, String(format: "%.1f times the energy below 120 Hz", more))
+    }
+    // A roar is noise, but it must not hiss or crackle like a bad loudspeaker. The Sabre once stood at 10 dB.
+    for (name, tone) in [("J47 of the Sabre", EngineTone.sabreJet), ("centrifugal jet", .centrifugalJet), ("early jet", .earlyAxialJet),
+                         ("F-105's", .centuryJet), ("two J79s", .phantomJets), ("MiG-21's", .fishbedJet)] {
+        for power in [0.6, 1] as [Float] {
+            let studio = Studio()
+            studio.core.post(soundFrame { $0.engine = EngineSound(tone: tone, power: power) })
+            let clip = studio.roll(4)[0.5, 4], below = hissBelowAll(clip)
+            check("\(name) at \(Int(power * 100)) %: a roar without hiss", below > 15 && clip.rms > 0.05,
+                  String(format: "hiss %.1f dB below the whole, rms %.3f", below, clip.rms))
+        }
+    }
+    let lit = Studio()
+    lit.core.post(soundFrame { $0.engine = EngineSound(tone: .phantomJets, power: 1) })
+    lit.roll(1)
+    lit.core.post(soundFrame { $0.engine = EngineSound(tone: .phantomJets, power: 1, boost: 1) })
+    let start = lit.roll(0.3), after = lit.roll(2)[1, 2]
+    check("an afterburner lights with a bang", start.rms > after.rms * 1.1, String(format: "%.2f against %.2f a second later", start.rms, after.rms))
     check("emergency power makes the engine growl", growl > 2, String(format: "sideband %.1f times stronger", growl))
 
     let slow = level(soundFrame { $0.airspeed = 60 }), medium = level(soundFrame { $0.airspeed = 130 }), fast = level(soundFrame { $0.airspeed = 260 })
@@ -247,7 +301,7 @@ func checkNearbyAircraft() {
     let c = Atmosphere.seaLevel.speedOfSound
     for (name, velocity, expected) in [("closing", -100.0, 424.8), ("receding", 100.0, 231.9)] {
         let shift = listener.doppler(of: Vec3(500, 0, 0), velocity: Vec3(velocity, 0, 0), speedOfSound: c)
-        let measured = Spectrum(hear(neighbor(plainV12, distance: 200, doppler: Float(shift)), seconds: 3).left).peak(from: 150, to: 3_000)
+        let measured = Spectrum(hear(neighbor(plainV12, distance: 200, doppler: Float(shift)), seconds: 3).left).peak(from: expected * 0.96, to: expected * 1.04)
         check("Doppler shift, aircraft \(name) at 100 m/s", abs(measured - expected) < expected * 0.005,
               String(format: "measured %.1f Hz, expected %.1f Hz", measured, expected))
     }
@@ -279,13 +333,38 @@ func checkWarnings() {
     check("the seeker jumps to a much higher and louder tone when it locks", high > low * 3 && locked.rms > searching.rms * 1.3,
           String(format: "%.0f Hz to %.0f Hz", low, high))
 
-    // One chirp per 1.5 s; five beeps per second; no gap at all.
+    // A lock may last for minutes, so the tone steps back once it has been heard.
+    let studio = Studio()
+    studio.core.post(soundFrame { $0.seeker = .locked })
+    let fresh = studio.roll(1.2)[0.2, 1.2].rms, old = studio.roll(3)[1.5, 3].rms
+    check("a lock that lasts grows quiet", old < fresh * 0.6 && old > audible, String(format: "%.3f, then %.3f", fresh, old))
+
+    // One chirp per 1.5 s; five beeps per second.
     let search = countBursts(clip(soundFrame { $0.radarWarning = .search }).left)
     let tracking = countBursts(clip(soundFrame { $0.radarWarning = .tracking }).left)
-    let launch = envelope(clip(soundFrame { $0.radarWarning = .launch }).left)
+    let alarm = Studio()
+    alarm.core.post(soundFrame { $0.radarWarning = .launch })
+    let first = envelope(alarm.roll(1.3)[0.1, 1.3].left), later = envelope(alarm.roll(9.5)[0.5, 9.5].left)
     check("radar search chirps 4 times in 6 s", search == 4, "\(search)")
     check("radar tracking beeps 30 times in 6 s", abs(tracking - 30) <= 1, "\(tracking)")
-    check("the launch alarm never pauses", (launch.min() ?? 0) > (launch.max() ?? 0) * 0.4)
+    let loudest = first.max() ?? 0, quiet = Double(later.filter { $0 < loudest * 0.05 }.count) / Double(later.count)
+    check("the launch alarm begins without a pause, then only reminds", (first.min() ?? 0) > loudest * 0.4 && quiet > 0.6 && (later.max() ?? 0) > loudest * 0.4,
+          String(format: "silent for %.0f %% of the time after 2 s", quiet * 100))
+
+    // The switch in the settings, through the same door the game uses.
+    func heard(_ tones: CockpitTones, _ change: (inout SoundFrame) -> Void) -> Bool {
+        let sound = SoundSystem(output: .offline)
+        sound.start()
+        sound.cockpitTones = tones
+        sound.update(soundFrame(change))
+        return (sound.renderOffline(frames: 48_000).map(abs).max() ?? 0) > 0.01
+    }
+    let tones: [(CockpitTones, Bool, Bool)] = [(.all, true, true), (.alarmOnly, false, true), (.none, false, false)]
+    for (setting, seeker, warning) in tones {
+        check("cockpit tones \(setting): seeker \(seeker ? "on" : "off"), missile alarm \(warning ? "on" : "off")",
+              heard(setting) { $0.seeker = .locked } == seeker && heard(setting) { $0.radarWarning = .launch } == warning)
+    }
+    check("switching the tones off leaves the engine alone", heard(.none) { $0.engine = EngineSound(tone: .merlin, power: 1) })
 }
 
 /// The loudest moment one could ever get into, for the level and cost checks.

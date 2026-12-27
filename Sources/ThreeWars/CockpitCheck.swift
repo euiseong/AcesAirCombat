@@ -30,17 +30,21 @@ enum CockpitCheck {
             if drop < 1.5 { faults.append("the nose hides the sight line") }
 
             // The mirrors of the simple cockpit hang before the eye of a pilot who sits upright, those of the real one before
-            // the eye of one who is bent forward.
+            // the eye of one who is bent forward. The simple one has a canopy of its own.
             let near = seat.eye + SIMD3<Float>(Posture.of(shape.id).shift), mirrors = CockpitMirror.hung(in: shape.id)
             if room(near) < 0.04 { faults.append("bent forward, the head is through the windscreen") }
-            for (mirrors, camera, eye) in [(CockpitMirror.fitted(to: shape.id), RearCamera.fitted(to: shape.id), seat.eye), (mirrors, RearCamera.hung(in: shape.id), near)] {
-                for mirror in mirrors {
+            for style in CockpitStyle.allCases {
+                let camera = RearCamera.of(shape.id, style), eye = seat.eye + SIMD3<Float>(Posture.of(shape.id, style).shift)
+                for mirror in CockpitMirror.of(shape.id, style) {
                     let toEye = simd_normalize(-mirror.center), above = room(eye + mirror.center)
                     if mirror.center.z > -0.15 { faults.append("a mirror is not in front of the eye") }
                     if simd_dot(mirror.normal, toEye) < 0.75 { faults.append("a mirror is turned away from the pilot") }
                     // The window of a periscope belongs to a housing that goes through the roof.
                     let tightest = mirror.outline().map { room(eye + mirror.point($0)) }.min()!
-                    if mirror.isOutside ? above > 0 || above < -0.30 : tightest < (mirror.isPeriscope ? -0.05 : 0) {
+                    if style == .simple {
+                        let top = simd_length(SIMD2(mirror.center.x, mirror.center.y)) + mirror.size.min() / 2
+                        if top > SimpleCockpit.roof || abs(mirror.center.x) + mirror.size.min() / 2 > SimpleCockpit.of(shape.id)?.half ?? 0 { faults.append("a mirror sticks out of the simple cockpit") }
+                    } else if mirror.isOutside ? above > 0 || above < -0.30 : tightest < (mirror.isPeriscope ? -0.05 : 0) {
                         faults.append(String(format: "a mirror is %.2f m %@ the glass", abs(mirror.isOutside ? above : tightest), mirror.isOutside && above > 0 ? "within" : "beyond"))
                     }
                     for spot in mirror.outline() {

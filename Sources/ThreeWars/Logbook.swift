@@ -30,10 +30,32 @@ enum Difficulty: String, CaseIterable, Codable {
     }
 }
 
+/// Which tones of the missile seeker and the radar warning receiver sound in the cockpit.
+enum RadarSound: String, Codable, CaseIterable {
+    case all, alarmOnly, off
+
+    var title: String {
+        switch self {
+        case .all: return tr("켬", "On")
+        case .alarmOnly: return tr("미사일 경보만", "Missile alarm only")
+        case .off: return tr("끔", "Off")
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .all: return tr("탐지기의 신호음과, 미사일이 올 때의 경보음이 들립니다.", "You hear the seeker's tone, and the alarm for a missile.")
+        case .alarmOnly: return tr("미사일이 날아올 때만 경보음이 울립니다.", "Only a missile on its way to you sounds the alarm.")
+        case .off: return tr("소리는 없고, 미사일은 화면의 글자로만 알립니다.", "Silent. The words on the screen still warn of missiles.")
+        }
+    }
+}
+
 struct Settings: Codable, Equatable {
     var difficulty = Difficulty.normal
     var isArcade = false            // endless weapons and fuel, wider targets
     var effectsVolume = 0.8
+    var radarSound = RadarSound.all
     var musicVolume = 0.5
     var pullIsUpArrow = false       // up arrow raises the nose instead of lowering it
     var realCockpit = true          // which of the two cockpits a flight starts in
@@ -48,6 +70,7 @@ struct Settings: Codable, Equatable {
         difficulty = value(.difficulty, .normal)
         isArcade = value(.isArcade, false)
         effectsVolume = value(.effectsVolume, 0.8)
+        radarSound = value(.radarSound, .all)
         musicVolume = value(.musicVolume, 0.5)
         pullIsUpArrow = value(.pullIsUpArrow, false)
         realCockpit = value(.realCockpit, true)

@@ -15,7 +15,7 @@ import simd
 ///     ThreeWars --cockpit-bench 1 --ids p51d            GPU time at 2560x1664, and what it took to build
 ///
 /// `--look` takes ahead, zoom, down, back, or degrees to the right and up. Also --hour 13, --heading, --pitch, --bank,
-/// --tile 1280x800, --field (degrees, from top to bottom), --gear, --warn 1 (all lamps lit) and --parked 1. To try how
+/// --tile 1280x800, --field (degrees, from top to bottom), --gear, --warn 1 (all lamps lit), --parked 1 and --style simple. To try how
 /// the pilot sits: --lean and --rise (m), --rest (degrees), and --hang "out,up,back" (m) to move the mirrors.
 enum CockpitSheet {
     /// Returns nil when none of the switches is present, otherwise the exit code.
@@ -110,20 +110,29 @@ enum CockpitSheet {
         let cockpit: CockpitPass
         private let values: [String: String]
         private let queue: MTLCommandQueue
-        private let passes: [any ScenePass]
+        private let solid: [any ScenePass]
+        private let clear: [any ScenePass]
+        private let clouds: CloudPass
+        private let picture: WorldPicture
+        private let development: Development
         private let result: MTLTexture
         private let pass = MTLRenderPassDescriptor()
 
         init(_ values: [String: String]) throws {
             guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw RenderError.noMetalDevice }
             let size = (values["tile"] ?? "").split(separator: "x").compactMap { Int($0) }
-            (width, height) = size.count == 2 ? (size[0], size[1]) : (1_280, 800)
+            let (width, height) = size.count == 2 ? (size[0], size[1]) : (1_280, 800)
+            (self.width, self.height) = (width, height)
             self.values = values
             self.queue = queue
             cockpit = try CockpitPass(device: device, queue: queue)
-            passes = [try SkyPass(device: device), try NightPass(device: device), cockpit]
-            func texture(_ format: MTLPixelFormat, samples: Int, _ storage: MTLStorageMode, _ size: (Int, Int)) throws -> MTLTexture {
-                let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size.0, height: size.1, mipmapped: false)
+            solid = [try SkyPass(device: device)]
+            clear = [try NightPass(device: device), cockpit]
+            clouds = try CloudPass(device: device, queue: queue)
+            picture = try WorldPicture(device: device, width: width, height: height)
+            development = try Development(device: device)
+            func texture(_ format: MTLPixelFormat, samples: Int, _ storage: MTLStorageMode) throws -> MTLTexture {
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
                 descriptor.textureType = samples > 1 ? .type2DMultisample : .type2D
                 descriptor.sampleCount = samples
                 descriptor.storageMode = storage
@@ -131,14 +140,13 @@ enum CockpitSheet {
                 guard let texture = device.makeTexture(descriptor: descriptor) else { throw RenderError.resourceCreationFailed }
                 return texture
             }
-            result = try texture(Renderer.colorFormat, samples: 1, .shared, (width, height))
-            pass.colorAttachments[0].texture = try texture(Renderer.colorFormat, samples: Renderer.sampleCount, .memoryless, (width, height))
+            result = try texture(Renderer.colorFormat, samples: 1, .shared)
+            pass.colorAttachments[0].texture = try texture(Renderer.colorFormat, samples: Renderer.sampleCount, .memoryless)
             pass.colorAttachments[0].resolveTexture = result
-            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].loadAction = .dontCare
             pass.colorAttachments[0].storeAction = .multisampleResolve
-            pass.depthAttachment.texture = try texture(Renderer.depthFormat, samples: Renderer.sampleCount, .memoryless, (width, height))
+            pass.depthAttachment.texture = try texture(Renderer.depthFormat, samples: Renderer.sampleCount, .memoryless)
             pass.depthAttachment.loadAction = .clear
-            pass.depthAttachment.clearDepth = 0
             pass.depthAttachment.storeAction = .dontCare
         }
 
@@ -151,16 +159,17 @@ enum CockpitSheet {
             let place = Vec3(0, 1_500, 0)
             let turns = look.split(separator: ",").compactMap { Double($0) }
             var head = PilotHead()
+            let style: CockpitStyle = values["style"] == "simple" ? .simple : .real
             let (offset, turn) = head.advance(
                 glance: turns.count == 2 ? PilotHead.glance(right: turns[0].radians, up: turns[1].radians) : .zero, looksBack: look == "back", looksDown: look == "down",
-                zoom: look == "zoom" ? 1 : 0, posture: Posture.of(id), load: 1, dt: 60
+                zoom: look == "zoom" ? 1 : 0, posture: Posture.of(id, style), load: 1, dt: 60
             )
             var camera = CameraPose(position: place + attitude.act(PilotSeat.eye(in: id) + offset), attitude: attitude * turn)
-            camera.verticalFieldOfView = number("field", look == "zoom" ? 24 : 70).radians
+            camera.verticalFieldOfView = number("field", look == "zoom" ? 24 : CameraRig.field(of: style)).radians
             var frame = SceneFrame(camera: camera, time: 20)
             frame.sun = mission.sunDirection
             frame.darkness = mission.darkness
-            frame.cockpit = CockpitView(aircraft: id, position: place, attitude: attitude, readings: readings(id, heading, pitch, bank, hour))
+            frame.cockpit = CockpitView(aircraft: id, position: place, attitude: attitude, readings: readings(id, heading, pitch, bank, hour), style: style)
             return frame
         }
 
@@ -212,13 +221,18 @@ enum CockpitSheet {
         /// Returns the GPU time in seconds.
         func render(_ frame: SceneFrame, times: Int = 1) throws -> Double {
             guard let buffer = queue.makeCommandBuffer() else { throw RenderError.resourceCreationFailed }
-            let view = ViewConstants(camera: frame.camera, aspect: Double(width) / Double(height), time: frame.time, sun: frame.sun)
+            let view = ViewConstants(frame, from: frame.camera, aspect: Double(width) / Double(height))
             for _ in 0..<times {
                 cockpit.prepare(frame, view: view, in: buffer)
+                picture.draw(frame, view: view, clouds: clouds, quality: .full, in: buffer) { encoder in
+                    cockpit.drawSolid(encoder)
+                    for scenePass in solid { scenePass.draw(frame, view: view, encoder: encoder) }
+                } clear: { encoder in
+                    for scenePass in clear { scenePass.draw(frame, view: view, encoder: encoder) }
+                }
+                development.prepare(picture, in: buffer)
                 guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { throw RenderError.resourceCreationFailed }
-                encoder.setFrontFacing(.counterClockwise)
-                cockpit.drawSolid(encoder)
-                for scenePass in passes { scenePass.draw(frame, view: view, encoder: encoder) }
+                development.draw(picture, encoder: encoder)
                 encoder.endEncoding()
             }
             buffer.commit()

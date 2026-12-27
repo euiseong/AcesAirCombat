@@ -8,13 +8,11 @@ final class HUDPass: ScenePass {
     private let depth: MTLDepthStencilState
     private let atlas: GlyphAtlas
     private var map: (picture: MapPicture, texture: MTLTexture)?
-    /// Set by the renderer.
-    var rear: MTLTexture?
 
     init(device: MTLDevice) throws {
         self.device = device
         pipeline = try device.makeScenePipeline(
-            label: "HUD", source: Self.shaders, vertex: "hudVertex", fragment: "hudFragment", blended: true
+            label: "HUD", source: Self.shaders, vertex: "hudVertex", fragment: "hudFragment", blended: true, format: Renderer.colorFormat
         )
         depth = try device.makeDepthState(compare: .always, writes: false)
         atlas = try GlyphAtlas(device: device)
@@ -46,14 +44,13 @@ final class HUDPass: ScenePass {
         var next = 0
         for part in frame.hud.pictures {
             draw(next..<part.vertices.lowerBound, from: atlas.texture, isPicture: false)
-            if let texture = texture(of: part.picture, in: frame) { draw(part.vertices, from: texture, isPicture: true) }
+            if let texture = texture(in: frame) { draw(part.vertices, from: texture, isPicture: true) }
             next = part.vertices.upperBound
         }
         draw(next..<vertices.count, from: atlas.texture, isPicture: false)
     }
 
-    private func texture(of picture: HUDPicture, in frame: SceneFrame) -> MTLTexture? {
-        guard picture == .map else { return frame.rear == nil ? nil : rear }
+    private func texture(in frame: SceneFrame) -> MTLTexture? {
         guard let wanted = frame.map else { return nil }
         if let map, map.picture === wanted { return map.texture }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -75,9 +72,8 @@ final class HUDPass: ScenePass {
         case .right: start.x -= layout.width
         }
         let rim = text.rim * SIMD4(1, 1, 1, text.color.w)
-        let layers: [(SIMD2<Float>, SIMD4<Float>)] = [
-            (SIMD2(1.1, 1.1), rim), (SIMD2(-1.1, 1.1), rim), (SIMD2(1.1, -1.1), rim), (SIMD2(-1.1, -1.1), rim), (.zero, text.color),
-        ]
+        let around: [SIMD2<Float>] = [SIMD2(1, 1), SIMD2(-1, 1), SIMD2(1, -1), SIMD2(-1, -1), SIMD2(1.5, 0), SIMD2(-1.5, 0), SIMD2(0, 1.5), SIMD2(0, -1.5)]
+        let layers = (rim.w > 0 ? around.map { ($0, rim) } : []) + [(.zero, text.color)]
         for (offset, color) in layers {
             for glyph in layout.glyphs {
                 let low = start + glyph.origin + offset

@@ -112,13 +112,13 @@ extension PanelReadings {
     }
 }
 
-/// The panel and gunsight. Each era has its own colors and its own sight.
+/// The dials along the lower edge and the compass above, for the views from outside. Each era has its own colors.
 struct InstrumentPanel {
     private struct Style {
         var ink: SIMD4<Float>       // markings
         var needle: SIMD4<Float>
         var face: SIMD4<Float>
-        var sight: SIMD4<Float>
+        var accent: SIMD4<Float>
     }
 
     private static let warning = SIMD4<Float>(1.0, 0.16, 0.08, 1)
@@ -130,20 +130,20 @@ struct InstrumentPanel {
         switch era {
         case .ww2:     // cream paint on black, amber reflector sight
             style = Style(ink: SIMD4(0.90, 0.82, 0.60, 0.95), needle: SIMD4(0.98, 0.94, 0.80, 1),
-                          face: SIMD4(0.012, 0.011, 0.010, 0.82), sight: SIMD4(1.0, 0.50, 0.08, 0.95))
-        case .korea:   // cool white on slate, pale gold sight
+                          face: SIMD4(0.012, 0.011, 0.010, 0.82), accent: SIMD4(1.0, 0.50, 0.08, 0.95))
+        case .korea:   // cool white on slate, pale gold
             style = Style(ink: SIMD4(0.78, 0.86, 0.90, 0.95), needle: SIMD4(1.0, 0.72, 0.22, 1),
-                          face: SIMD4(0.012, 0.018, 0.026, 0.82), sight: SIMD4(1.0, 0.76, 0.24, 0.95))
-        case .vietnam: // white on gray-green, red sight
+                          face: SIMD4(0.012, 0.018, 0.026, 0.82), accent: SIMD4(1.0, 0.76, 0.24, 0.95))
+        case .vietnam: // white on gray-green, red
             style = Style(ink: SIMD4(0.88, 0.92, 0.86, 0.95), needle: SIMD4(1.0, 1.0, 1.0, 1),
-                          face: SIMD4(0.016, 0.028, 0.022, 0.82), sight: SIMD4(1.0, 0.20, 0.09, 0.95))
+                          face: SIMD4(0.016, 0.028, 0.022, 0.82), accent: SIMD4(1.0, 0.20, 0.09, 0.95))
         }
     }
 
-    /// The word for a stall stands below the sight, `stall` points below the middle of the picture.
+    /// The word for a stall stands `stall` points below the middle of the picture.
     static let stallFoot: Float = 150
 
-    func paint(_ readings: PanelReadings, showsSight: Bool = true, stall: Float = InstrumentPanel.stallFoot, on hud: inout HUDCanvas) {
+    func paint(_ readings: PanelReadings, stall: Float = InstrumentPanel.stallFoot, on hud: inout HUDCanvas) {
         let radius = min(64, hud.size.x / 20)
         let step = radius * 2 + 14
         let row = hud.size.y - radius - 18
@@ -153,7 +153,6 @@ struct InstrumentPanel {
         engineDial(readings, at: SIMD2(hud.size.x - 18 - radius - step, row), radius: radius, on: &hud)
         loadDial(readings, at: SIMD2(hud.size.x - 18 - radius, row), radius: radius, on: &hud)
         compass(readings, on: &hud)
-        if showsSight { sight(readings.era, on: &hud) }
         statusLines(readings, bottom: row - radius - 16, on: &hud)
         if readings.isStalling {
             hud.text(tr("실속", "Stall"), at: SIMD2(hud.center.x, hud.center.y + stall), size: 26, color: Self.warning, align: .center)
@@ -221,7 +220,7 @@ struct InstrumentPanel {
         face(tr("출력 %", "Power %"), at: center, radius: radius, on: &hud)
         for i in 0...10 { tick(Double(i) / 10, at: center, radius: radius, on: &hud) }
         if readings.boost > 0.01 {
-            hud.arc(center, radius: radius * 0.96, from: -Self.sweep, to: angle(readings.boost), width: 4, color: style.sight)
+            hud.arc(center, radius: radius * 0.96, from: -Self.sweep, to: angle(readings.boost), width: 4, color: style.accent)
         }
         needle(angle(readings.throttle), at: center, reach: radius * 0.84, width: 2.5, on: &hud)
         number(readings.throttle * 100, at: center, radius: radius, on: &hud)
@@ -259,14 +258,14 @@ struct InstrumentPanel {
             HUDCanvas.onDial(center, radius: radius, angle: skyward + edge + (2 * .pi - 2 * edge) * Float(i) / Float(steps))
         }, color: SIMD4(0.17, 0.10, 0.045, 0.95))
         hud.circle(center, radius: radius, width: 2, color: style.ink * SIMD4(0.5, 0.5, 0.5, 0.9))
-        hud.line(center - SIMD2(radius * 0.55, 0), center - SIMD2(radius * 0.18, 0), width: 3, color: style.sight)
-        hud.line(center + SIMD2(radius * 0.18, 0), center + SIMD2(radius * 0.55, 0), width: 3, color: style.sight)
-        hud.disc(center, radius: 2.5, color: style.sight)
+        hud.line(center - SIMD2(radius * 0.55, 0), center - SIMD2(radius * 0.18, 0), width: 3, color: style.accent)
+        hud.line(center + SIMD2(radius * 0.18, 0), center + SIMD2(radius * 0.55, 0), width: 3, color: style.accent)
+        hud.disc(center, radius: 2.5, color: style.accent)
     }
 
-    // MARK: Top and center
+    // MARK: Compass
 
-    private func compass(_ readings: PanelReadings, on hud: inout HUDCanvas) {
+    func compass(_ readings: PanelReadings, on hud: inout HUDCanvas) {
         let names = [0: tr("북", "N"), 90: tr("동", "E"), 180: tr("남", "S"), 270: tr("서", "W")]
         let degrees = (readings.heading.degrees + 360).truncatingRemainder(dividingBy: 360)
         let perDegree: Float = 4
@@ -279,48 +278,16 @@ struct InstrumentPanel {
             color.w *= Float(1 - abs(offset) / (reach + 5))
             let value = (Int(mark) % 360 + 360) % 360
             let isMajor = value % 30 == 0
-            hud.line(SIMD2(x, y), SIMD2(x, y + (isMajor ? 10 : 5)), color: color)
+            hud.rimmed { $0.line(SIMD2(x, y), SIMD2(x, y + (isMajor ? 10 : 5)), color: color) }
             if isMajor {
                 hud.text(names[value] ?? String(format: "%03d", value), at: SIMD2(x, y - 5), size: names[value] == nil ? 11 : 14,
                          color: color, align: .center)
             }
         }
         let tip = SIMD2(hud.center.x, y + 13)
-        hud.fill([tip, tip + SIMD2(5, 9), tip + SIMD2(-5, 9)], color: style.sight)
+        hud.rimmed { $0.fill([tip, tip + SIMD2(5, 9), tip + SIMD2(-5, 9)], color: style.accent) }
         hud.text(String(format: "%03.0f°", degrees.rounded().truncatingRemainder(dividingBy: 360)),
                  at: tip + SIMD2(0, 24), size: 13, color: style.needle, align: .center)
-    }
-
-    private func sight(_ era: Era, on hud: inout HUDCanvas) {
-        let center = hud.center
-        let color = style.sight
-        hud.disc(center, radius: 2, color: color)
-        switch era {
-        case .ww2:
-            // Broken ring with side bars for judging wingspan.
-            for quarter in 0..<4 {
-                let middle = Float(quarter) * .pi / 2 + .pi / 4
-                hud.arc(center, radius: 58, from: middle - 0.62, to: middle + 0.62, width: 2, color: color)
-            }
-            for side: Float in [-1, 1] {
-                hud.line(center + SIMD2(side * 14, 0), center + SIMD2(side * 46, 0), width: 2, color: color)
-            }
-        case .korea:
-            // Eight darts that point at the aiming dot.
-            for i in 0..<8 {
-                let a = Float(i) * .pi / 4
-                let across = HUDCanvas.onDial(.zero, radius: 3.5, angle: a + .pi / 2)
-                let outer = HUDCanvas.onDial(center, radius: 52, angle: a)
-                hud.fill([outer + across, HUDCanvas.onDial(center, radius: 40, angle: a), outer - across], color: color)
-            }
-        case .vietnam:
-            // Open ring with corner notches.
-            hud.circle(center, radius: 44, width: 1.5, color: color)
-            for i in 0..<4 {
-                let a = Float(i) * .pi / 2 + .pi / 4
-                hud.line(HUDCanvas.onDial(center, radius: 44, angle: a), HUDCanvas.onDial(center, radius: 60, angle: a), width: 2, color: color)
-            }
-        }
     }
 
     // MARK: Status
@@ -351,7 +318,7 @@ struct InstrumentPanel {
             right.append(readings.isEndless ? (tr("기총", "Guns") + " " + CombatHUD.endless, style.ink)
                 : (tr("기총 \(rounds)발", "Guns \(rounds)"), rounds == 0 ? Self.warning : style.ink))
         }
-        if readings.boost > 0.01 { right.append((readings.boostWord, style.sight)) }
+        if readings.boost > 0.01 { right.append((readings.boostWord, style.accent)) }
         for (i, line) in right.enumerated() {
             hud.text(line.0, at: SIMD2(hud.size.x - 20, bottom - Float(i) * 20), size: 14, color: line.1, align: .right)
         }

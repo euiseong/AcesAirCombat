@@ -28,6 +28,7 @@ struct LaunchOptions {
     var view: String?       // cockpit, simple, chase, target or flyby
     var look: [Double] = [] // turns the pilot's head: degrees to the right and up
     var seed: UInt64 = 1
+    var clouds: Double?     // 0 none ... 1 a grey sheet; otherwise chance decides
     var era: Era?       // panel style for a test picture: ww2, korea or vietnam
     var measures = false    // print what the mirrors cost
     var width = 1280
@@ -79,6 +80,7 @@ struct LaunchOptions {
         after = number("after", 1.2)
         portrait = (values["portrait"] ?? "").split(separator: ",").compactMap { Double($0) }
         seed = UInt64(number("seed", 1))
+        clouds = values["clouds"].flatMap(Double.init).map { min(max($0, 0), 1) }
         era = values["era"].flatMap(Era.init(rawValue:))
         width = max(16, Int(number("width", 1280)))
         height = max(16, Int(number("height", 800)))

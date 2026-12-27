@@ -11,6 +11,14 @@ public enum SoundOutput: Sendable {
     case missing
 }
 
+/// Which tones of the missile seeker and the radar warning receiver the pilot listens to.
+public enum CockpitTones: Sendable {
+    case all
+    /// Only the alarm for a missile that comes.
+    case alarmOnly
+    case none
+}
+
 /// All sound of the game. Create one and keep it. Use it from one thread, normally the main thread.
 ///
 /// Without an audio device every call still works and nothing is heard. When a device
@@ -115,8 +123,11 @@ public final class SoundSystem {
 
     // MARK: - Sounds
 
+    /// May change at any time, also in flight.
+    public var cockpitTones = CockpitTones.all
+
     /// Describes everything that sounds continuously. Call it once per picture frame during a flight.
-    public func update(_ frame: SoundFrame) { core.post(frame) }
+    public func update(_ frame: SoundFrame) { core.post(frame.hearing(cockpitTones)) }
 
     /// Plays a sound once.
     public func play(_ cue: Cue, at place: SoundPlace = .here) {

@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
             window.title = gameTitle
             window.contentView = host.view
-            window.contentMinSize = NSSize(width: 960, height: 600)
+            window.contentMinSize = NSSize(width: 1_080, height: 680)
             window.collectionBehavior = .fullScreenPrimary
             window.isReleasedWhenClosed = false
             window.delegate = host

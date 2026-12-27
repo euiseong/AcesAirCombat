@@ -103,6 +103,8 @@ public enum RadarWarningState: UInt8, Sendable {
 public struct SoundFrame: Sendable {
     public var engine = EngineSound()
     public var airspeed: Float = 0          // indicated, m/s
+    /// How hard the turn bears on propeller and intake: 0 straight ahead ... 1 as hard as the pilot can stand.
+    public var labor: Float = 0
     /// Gear, flaps and airbrake standing in the wind, 0...1.
     public var turbulence: Float = 0
     /// 0 smooth air over the wing ... 1 deep in the stall.
@@ -125,11 +127,20 @@ public struct SoundFrame: Sendable {
 
     public init() {}
 
+    /// Without the tones that the pilot has switched off.
+    @_spi(Checks) public func hearing(_ tones: CockpitTones) -> SoundFrame {
+        var frame = self
+        if tones != .all { frame.seeker = .off }
+        if tones == .none { frame.radarWarning = .silent }
+        return frame
+    }
+
     /// One NaN would stay in the filters for good, so none may get in.
     var madeFinite: SoundFrame {
         var frame = self
         frame.engine.makeFinite()
         finite(&frame.airspeed)
+        finite(&frame.labor)
         finite(&frame.turbulence)
         finite(&frame.buffet)
         finite(&frame.damage)

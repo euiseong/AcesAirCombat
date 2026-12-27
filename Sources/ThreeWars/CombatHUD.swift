@@ -22,11 +22,11 @@ struct CombatHUD {
         return hud.center + SIMD2(Float(seen.x / -seen.z), Float(-seen.y / -seen.z)) * scale(on: hud)
     }
 
-    /// Where the mirrors of the real cockpit of that type hang in the picture right now, casings included but not the neck
-    /// of a periscope. `position` and `attitude` are the aircraft's.
-    func mirrors(of id: String, position: Vec3, attitude: Quat, on hud: HUDCanvas) -> [Outline] {
-        let eye = position + attitude.act(PilotSeat.eye(in: id) + Posture.of(id).shift)
-        return CockpitMirror.hung(in: id).compactMap { mirror in
+    /// Where the mirrors in the cockpit of that type hang in the picture right now, casings included but not the neck of a
+    /// periscope. `position` and `attitude` are the aircraft's.
+    func mirrors(of id: String, _ style: CockpitStyle, position: Vec3, attitude: Quat, on hud: HUDCanvas) -> [Outline] {
+        let eye = position + attitude.act(PilotSeat.eye(in: id) + Posture.of(id, style).shift)
+        return CockpitMirror.of(id, style).compactMap { mirror in
             // The casing reaches farther than the glass: `CockpitBuilder.mirror` builds it so.
             var casing = mirror
             casing.size += 2 * (mirror.isPeriscope ? 0.011 : 0.006)
@@ -37,13 +37,13 @@ struct CombatHUD {
 
     /// The same for the pilot who looks ahead and sits still, in a picture of that size. What is written on the picture
     /// keeps clear of these places: it does not follow the head, which load and buffet move all the time.
-    static func mirrorsAtRest(of id: String, in canvas: SIMD2<Float>) -> [Outline] {
-        let posture = Posture.of(id)
+    static func mirrorsAtRest(of id: String, _ style: CockpitStyle, in canvas: SIMD2<Float>) -> [Outline] {
+        let posture = Posture.of(id, style)
         let camera = CameraPose(position: PilotSeat.eye(in: id) + posture.shift, attitude: Quat(angle: posture.rest, axis: BodyAxis.right),
-                                verticalFieldOfView: CameraRig.cockpitField.radians)
+                                verticalFieldOfView: CameraRig.field(of: style).radians)
         var hud = HUDCanvas()
         hud.size = canvas
-        return CombatHUD(camera: camera, era: .ww2, difficulty: .easy).mirrors(of: id, position: .zero, attitude: Quat(angle: 0, axis: BodyAxis.up), on: hud)
+        return CombatHUD(camera: camera, era: .ww2, difficulty: .easy).mirrors(of: id, style, position: .zero, attitude: Quat(angle: 0, axis: BodyAxis.up), on: hud)
     }
 
     /// Points for a radian near the middle of the picture.
@@ -145,7 +145,7 @@ struct CombatHUD {
             var color = craft.side == side ? Self.friend : Self.foe
             color.w = 0.75 * Float(1 - distance / reach * 0.6)
             let y = spot.y - max(10, Float(craft.spec.length / distance * 700))
-            hud.fill([SIMD2(spot.x - 4, y - 6), SIMD2(spot.x + 4, y - 6), SIMD2(spot.x, y)], color: color)
+            hud.rimmed { $0.fill([SIMD2(spot.x - 4, y - 6), SIMD2(spot.x + 4, y - 6), SIMD2(spot.x, y)], color: color) }
         }
         guard let target else { return nil }
         let craft = battle.combatants[target]
@@ -156,11 +156,13 @@ struct CombatHUD {
         let inner = SIMD2(margin, margin), outer = hud.size - SIMD2(margin, margin + 130)
         if let spot = screen(place, on: hud), all(spot .> inner), all(spot .< outer) {
             let half = max(14, min(90, Float(craft.spec.aero.span / max(distance, 1)) * hud.size.y * 0.55))
-            for x: Float in [-1, 1] {
-                for y: Float in [-1, 1] {
-                    let corner = spot + SIMD2(x, y) * half
-                    hud.line(corner, corner - SIMD2(x * half * 0.4, 0), width: 1.5, color: color)
-                    hud.line(corner, corner - SIMD2(0, y * half * 0.4), width: 1.5, color: color)
+            hud.rimmed { hud in
+                for x: Float in [-1, 1] {
+                    for y: Float in [-1, 1] {
+                        let corner = spot + SIMD2(x, y) * half
+                        hud.line(corner, corner - SIMD2(x * half * 0.4, 0), width: 1.5, color: color)
+                        hud.line(corner, corner - SIMD2(0, y * half * 0.4), width: 1.5, color: color)
+                    }
                 }
             }
             hud.text(craft.spec.name, at: spot + SIMD2(0, half + 16), size: 12.5, color: color, align: .center)
@@ -177,7 +179,9 @@ struct CombatHUD {
             let spot = found.spot, side = SIMD2(-way.y, way.x)
             // Long and with a notch, so that it can be read where it stands beside the way it points as well.
             let tip = spot + way * 17, notch = spot - way * 3
-            for wing in [spot - way * 9 + side * 9, spot - way * 9 - side * 9] { hud.fill([tip, wing, notch], color: color) }
+            hud.rimmed { hud in
+                for wing in [spot - way * 9 + side * 9, spot - way * 9 - side * 9] { hud.fill([tip, wing, notch], color: color) }
+            }
             hud.text(words, at: found.words, size: 12.5, color: color)
             return nil
         }
@@ -196,17 +200,20 @@ struct CombatHUD {
                                   at: targetPosition, velocity: target.velocity),
               let spot = screen(camera.position + aim.direction * 1_000, on: hud) else { return }
         let isClose = distance < 450
-        hud.circle(spot, radius: isArcade ? 14 : 9, width: 2, color: isClose ? Self.good : Self.plain)
-        hud.disc(spot, radius: 2, color: isClose ? Self.good : Self.plain)
-        if let from = screen(targetPosition, on: hud) { hud.line(from, spot, width: 1, color: Self.plain * SIMD4(1, 1, 1, 0.35)) }
+        let from = screen(targetPosition, on: hud)
+        hud.rimmed { hud in
+            hud.circle(spot, radius: isArcade ? 14 : 9, width: 2, color: isClose ? Self.good : Self.plain)
+            hud.disc(spot, radius: 2, color: isClose ? Self.good : Self.plain)
+            if let from { hud.line(from, spot, width: 1, color: Self.plain * SIMD4(1, 1, 1, 0.35)) }
+        }
     }
 
     // MARK: Missiles
 
     /// `nose` is where the seeker's cone has its middle, nil when that is out of the picture. Its ring passes behind
-    /// `glasses`, the mirrors.
+    /// `glasses`, the mirrors. The two lines of `text` end at the right in that place.
     func paintMissile(
-        _ shot: MissileShot, load: MissileLoad, left: Int, nose: SIMD2<Float>?, textTop y: Float, clear glasses: [Outline] = [], on hud: inout HUDCanvas
+        _ shot: MissileShot, load: MissileLoad, left: Int, nose: SIMD2<Float>?, text place: SIMD2<Float>, clear glasses: [Outline] = [], on hud: inout HUDCanvas
     ) {
         let missile = load.missile
         let isReady = shot.isValid
@@ -220,21 +227,21 @@ struct CombatHUD {
                 return !glasses.contains { $0.contains(point, margin: 3) }
             }
             if !isOpen.contains(false) {
-                hud.circle(nose, radius: ring, width: width, color: color)
+                hud.rimmed { $0.circle(nose, radius: ring, width: width, color: color) }
             } else {
                 var from: Int?
                 for step in 0...steps {
                     if step < steps, isOpen[step] {
                         from = from ?? step
                     } else if let start = from {
-                        hud.arc(nose, radius: ring, from: Float(start) * turn, to: Float(step) * turn, width: width, color: color)
+                        hud.rimmed { $0.arc(nose, radius: ring, from: Float(start) * turn, to: Float(step) * turn, width: width, color: color) }
                         from = nil
                     }
                 }
             }
         }
-        hud.text(Self.stock(missile, isArcade ? nil : left), at: SIMD2(hud.size.x - 20, y), size: 14, color: left == 0 ? Self.warning : Self.plain, align: .right)
-        hud.text(isReady ? tr("발사 가능", "Ready to fire") : Self.reason(shot.refusal), at: SIMD2(hud.size.x - 20, y + 20), size: 14,
+        hud.text(Self.stock(missile, isArcade ? nil : left), at: place, size: 14, color: left == 0 ? Self.warning : Self.plain, align: .right)
+        hud.text(isReady ? tr("발사 가능", "Ready to fire") : Self.reason(shot.refusal), at: place + SIMD2(0, 20), size: 14,
                  color: isReady ? Self.good : Self.plain * SIMD4(1, 1, 1, 0.7), align: .right)
     }
 

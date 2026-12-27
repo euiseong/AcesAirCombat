@@ -4,10 +4,10 @@ import SkyCore
 
 /// Where the player looks from.
 struct CameraRig {
-    /// How much the real cockpit shows from top to bottom, degrees.
-    static let cockpitField = 70.0
+    /// How much each cockpit shows from top to bottom, degrees.
+    static func field(of style: CockpitStyle) -> Double { style == .real ? 70 : 60 }
 
-    /// `cockpit` is the real one, with its instruments in the panel; `simple` keeps the view open and puts them on the glass.
+    /// `cockpit` is the real one; `simple` has slimmer frames and one row of large instruments, and keeps the view open.
     enum Mode: String { case cockpit, simple, chase, target, flyby }
 
     var mode = Mode.cockpit { didSet { if mode != oldValue { spot = nil } } }
@@ -16,10 +16,12 @@ struct CameraRig {
     private var zoom = 0.0
     private var head = PilotHead()
 
-    var isInside: Bool { mode == .cockpit || mode == .simple }
+    /// The cockpit the pilot sees round him in this view, or nil from outside.
+    var style: CockpitStyle? { mode == .cockpit ? .real : mode == .simple ? .simple : nil }
+    var isInside: Bool { style != nil }
 
-    /// `eye` is where the eyes of a pilot are who sits upright, in body axes. With a `posture` a real cockpit is drawn round
-    /// him, and he sits in it like that. `shake` is 0...1.
+    /// `eye` is where the eyes of a pilot are who sits upright, in body axes, and `posture` how he sits in the cockpit that
+    /// is drawn round him; nil for an aircraft without one. `shake` is 0...1.
     /// `target` is where the chosen enemy is. `footing` is 1 for an aircraft on its wheels, which the chase camera follows on
     /// the level, however high the nose stands.
     mutating func pose(
@@ -28,7 +30,6 @@ struct CameraRig {
         ground: (Double, Double) -> Double, footing: Double = 0, dt: Double
     ) -> CameraPose {
         zoom = approach(zoom, zooms ? 1 : 0, step: dt * 5)
-        let hasPanel = posture != nil
         let up = attitude.act(BodyAxis.up)
         var pose: CameraPose
         switch mode {
@@ -65,7 +66,7 @@ struct CameraRig {
             pose.attitude = pose.attitude * Quat(angle: simd_length(wobble), axis: simd_normalize(wobble + Vec3(1e-9, 0, 0)))
         }
         if !isInside { pose.position.y = max(pose.position.y, ground(pose.position.x, pose.position.z) + 1.5) }
-        let base = mode == .flyby ? 40.0 : isInside && hasPanel ? Self.cockpitField : 60.0
+        let base = mode == .flyby ? 40.0 : style.map { posture == nil ? 60 : Self.field(of: $0) } ?? 60
         pose.verticalFieldOfView = lerp(base, 24, zoom).radians
         return pose
     }

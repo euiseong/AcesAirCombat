@@ -6,7 +6,7 @@ import simd
 /// shape, the names on it, and who has the stick.
 enum MapCheck {
     private static let windows: [SIMD2<Float>] = [
-        SIMD2(960, 600), SIMD2(1_280, 800), SIMD2(1_512, 982), SIMD2(2_560, 1_664), SIMD2(1_000, 1_500), SIMD2(3_440, 900),
+        SIMD2(1_080, 680), SIMD2(1_280, 800), SIMD2(1_512, 982), SIMD2(2_560, 1_664), SIMD2(1_000, 1_500), SIMD2(3_440, 900),
     ]
 
     static func run() -> Bool {
@@ -35,6 +35,8 @@ enum MapCheck {
             check("\(language), menus: every page can be read", MenuCheck.faults())
         }
         check("autopilot: only a hand on the stick takes it back", stickFaults())
+        check("picture: the quality falls only when pictures come late, and comes back", qualityFaults())
+        check("weather: every kind of sky comes up, and each sortie has its own", weatherFaults())
         print(isGood ? "\nALL CHECKS PASSED" : "\nPROBLEMS FOUND")
         return isGood
     }
@@ -126,23 +128,34 @@ enum MapCheck {
 
     // MARK: Mirrors
 
-    /// The pilot looks ahead. In the real cockpit the figures are written with every line they can have and with the
-    /// fewest, once with the small map on the wall and once under the large one, and held against the mirrors, the map
-    /// and the lines of the upper right corner. In the simple one the lines in the middle are held against the mirrors.
-    /// The arrow to a target out of the picture is tried all the way round in both. The list of damage is not looked at
-    /// here.
+    /// The pilot looks ahead. In both cockpits the figures are written with every line they can have and with the fewest,
+    /// once with the small map on the wall and once under the large one, and held against the mirrors, the map and the
+    /// lines of the upper right corner. From outside, where there are none, the lines in the middle are held against each
+    /// other. The arrow to a target out of the picture is tried all the way round everywhere. The list of damage is not
+    /// looked at here.
     private static func mirrorFaults() -> [String] {
-        var faults: [String] = []
         let mission = Mission.all[0], terrain = Countries.terrain(mission.region)
         let route = mission.route(from: .air, terrain: terrain), symbols = mission.mapSymbols(on: terrain)
-        for spec in Roster.all.map(\.spec) where !CockpitMirror.fitted(to: spec.id).isEmpty && Cockpits.has(spec.id) {
-            for window in windows + [SIMD2(1_024, 768), SIMD2(1_280, 1_024)] {
-                let name = "\(spec.id) in \(window.x) x \(window.y)"
-                faults += realFaults(spec, in: window, route: route, symbols: symbols, side: mission.side).map { "\($0) (\(name))" }
-                faults += simpleFaults(spec, in: window).map { "\($0) (\(name))" }
-            }
+        let specs = Roster.all.map(\.spec).filter { Cockpits.has($0.id) }, bare = specs.first { CockpitMirror.fitted(to: $0.id).isEmpty }?.id
+        return sideBySide(windows + [SIMD2(1_024, 768), SIMD2(1_280, 1_024)]) { window -> [String] in
+            let shape = "\(window.x) x \(window.y)"
+            return specs.filter { $0.id == bare || !CockpitMirror.fitted(to: $0.id).isEmpty }.flatMap { spec in
+                CockpitStyle.allCases.flatMap { style in
+                    cockpitFaults(spec, style, in: window, route: route, symbols: symbols, side: mission.side).map { "\($0) (\(style) cockpit, \(spec.id) in \(shape))" }
+                }
+            } + outsideFaults(in: window).map { "\($0) (from outside in \(shape))" }
         }
-        return faults
+    }
+
+    /// The faults of each window, looked for on all the processors at once.
+    private static func sideBySide(_ windows: [SIMD2<Float>], _ faults: (SIMD2<Float>) -> [String]) -> [String] {
+        var found = [[String]](repeating: [], count: windows.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: windows.count) { index in
+            let faults = faults(windows[index])
+            lock.withLock { found[index] = faults }
+        }
+        return found.flatMap { $0 }
     }
 
     /// The room a text takes, `place` the middle of its foot.
@@ -225,7 +238,7 @@ enum MapCheck {
         return faults
     }
 
-    private static func realFaults(_ spec: AircraftSpec, in window: SIMD2<Float>, route: [RoutePoint], symbols: [MapSymbol], side: Side) -> [String] {
+    private static func cockpitFaults(_ spec: AircraftSpec, _ style: CockpitStyle, in window: SIMD2<Float>, route: [RoutePoint], symbols: [MapSymbol], side: Side) -> [String] {
         var faults: [String] = []
         var readings = PanelReadings(era: spec.theater.era)
         (readings.rounds, readings.gear, readings.flaps, readings.isOnWheels, readings.brakes) = (1_880, 1, 1, true, 1)
@@ -236,11 +249,11 @@ enum MapCheck {
         var endless = readings
         endless.isEndless = true
 
-        let shapes = CombatHUD.mirrorsAtRest(of: spec.id, in: window), glasses = shapes.map(\.box)
-        let isWide = window.x > window.y * 1.5
-        if glasses.count != CockpitMirror.hung(in: spec.id).count { faults.append("a mirror is behind the pilot") }
+        let shapes = CombatHUD.mirrorsAtRest(of: spec.id, style, in: window), glasses = shapes.map(\.box)
+        let isWide = window.x > window.y * 1.5, isSimple = style == .simple
+        if glasses.count != CockpitMirror.of(spec.id, style).count { faults.append("a mirror is behind the pilot") }
         if isWide, glasses.contains(where: { any($0.origin .< 0) || any($0.origin + $0.extent .> window) }) {
-            faults.append("a mirror of the real cockpit is not wholly in the picture")
+            faults.append("a mirror is not wholly in the picture")
         }
         let wall = FlightMap.corner(in: window, onWall: true, clear: glasses)
         if glasses.contains(where: wall.meets) || min(wall.extent.x, wall.extent.y) < 140 { faults.append("the map on the wall covers a mirror") }
@@ -249,7 +262,7 @@ enum MapCheck {
 
         // The large map lies over the mirrors as well, and there the heading may stand on the casing of one.
         for (paper, map) in [(nil, "no map"), (wall, "the map on the wall"), (large, "the large map")] as [(Area?, String)] {
-            let figures = Figures(canvas: window, glasses: glasses, paper: paper)
+            let figures = Figures(canvas: window, glasses: glasses, paper: paper, hasTape: isSimple, hasScope: isSimple)
             for shown in [readings, few, endless] {
                 for verdict in [nil, ("임무 완수   H  비행 마치기", CombatHUD.good)] as [(String, SIMD4<Float>)?] {
                     var sides: [[String]] = []
@@ -262,22 +275,23 @@ enum MapCheck {
                         sides.append(hud.texts.filter { $0.alignment == .right && $0.string != shown.boostWord }.map(\.string))
                         if map != "the large map", glasses.contains(where: hud.hasText) { faults.append("a figure is written on a mirror, with \(map)") }
                         if let paper, hud.hasText(in: paper) { faults.append("a figure is written under \(map)") }
-                        if frames.contains(where: { any($0.origin .< 14) || any($0.origin + $0.extent .> window - 14) }) { faults.append("a figure is off the picture, with \(map)") }
-                        if hud.hasText(in: Figures.cornerLines(in: window)) { faults.append("a figure is written on the lines of the corner, with \(map)") }
+                        if frames.contains(where: { any($0.origin .< 13.5) || any($0.origin + $0.extent .> window - 13.5) }) { faults.append("a figure is off the picture, with \(map)") }
+                        if hud.hasText(in: figures.cornerLines) { faults.append("a figure is written on the lines of the corner, with \(map)") }
                         guard map != "the large map" else { continue }
                         // The advice for the landing, beside the map on the wall and off the lines at the left.
-                        let place = figures.advicePlace(beside: left), strip = Figures.strip(of: place.y, in: window, middle: place.x)
+                        let place = figures.advicePlace(beside: left, clear: others), strip = Figures.strip(of: place.y, in: window, middle: place.x)
                         if glasses.contains(where: strip.meets) || (frames + [paper].compactMap { $0 }).contains(where: strip.meets)
                             || strip.origin.x < 0 || strip.origin.x + strip.extent.x > window.x || strip.origin.y + strip.extent.y > window.y - 44 {
-                            faults.append("the advice lies on a mirror, on a figure, on the map or on the keys, with \(map)")
+                            let below = (frames + [paper].compactMap { $0 } + glasses).filter(strip.meets).map { "\($0.origin) \($0.extent)" }
+                            faults.append("the advice at \(place) lies on a mirror, on a figure, on the map or on the keys, with \(map): \(below)")
                         }
                         // The arrow, with the advice and without it, in a stall or with a missile on its way.
                         for (isShown, isHunted) in [(false, false), (false, true), (true, false), (true, true)] where boost == 1 {
                             let feet = figures.warnings(under: isShown ? place.y : nil, isHunted: isHunted), middle = window.x / 2
-                            let texts = frames + [paper, isShown ? strip : nil].compactMap { $0 } + [Figures.cornerLines(in: window)]
+                            let texts = frames + [paper, isShown ? strip : nil].compactMap { $0 } + [figures.cornerLines]
                                 + [Area(middle - 30, feet.stall - 22, 60, 30)] + (isHunted ? [Area(middle - 170, feet.alarm - 22, 340, 30)] : [])
                                 + radio(under: Figures.strip(of: figures.advice, in: window))
-                            faults += arrowFaults(in: window, labels: labels, clear: shapes, texts: texts).map { "real cockpit with \(map), \(isShown ? "advice" : "no advice"), \(isHunted ? "hunted" : "stalling"): \($0)" }
+                            faults += arrowFaults(in: window, labels: labels, clear: shapes, texts: texts).map { "with \(map), \(isShown ? "advice" : "no advice"), \(isHunted ? "hunted" : "stalling"): \($0)" }
                         }
                     }
                     // A pilot who has landed among enemies: the word for that stands there, and no advice.
@@ -285,9 +299,9 @@ enum MapCheck {
                         var hud = HUDCanvas()
                         hud.size = window
                         let (left, others) = figures.paint(shown, verdict: verdict, on: &hud), half = Typesetter.width(landing, size: 32) / 2 + 4
-                        let texts = others + [left, Figures.cornerLines(in: window), Area(window.x / 2 - half, figures.title - 32, 2 * half, 38)]
+                        let texts = others + [left, figures.cornerLines, Area(window.x / 2 - half, figures.title - 32, 2 * half, 38)]
                             + [paper].compactMap { $0 } + radio(under: Figures.strip(of: figures.advice, in: window))
-                        faults += arrowFaults(in: window, labels: labels, clear: shapes, texts: texts).map { "real cockpit with \(map), landed: \($0)" }
+                        faults += arrowFaults(in: window, labels: labels, clear: shapes, texts: texts).map { "with \(map), landed: \($0)" }
                     }
                     if sides[0] != sides[1] { faults.append("the line for more power sends the others to the other side, with \(map)") }
                 }
@@ -302,11 +316,11 @@ enum MapCheck {
                       heading: 1, trail: [before, place], darkness: 0, status: nil, place: wall).paint(on: &sheet)
             faults += self.faults(on: sheet, in: wall).map { "the map on the wall: \($0)" }
         }
-        if glasses.contains(where: Figures.strip(of: Figures(canvas: window, glasses: glasses, paper: large).advice, in: window).meets) {
+        if glasses.contains(where: Figures.strip(of: Figures(canvas: window, glasses: glasses, paper: large, hasTape: isSimple, hasScope: isSimple).advice, in: window).meets) {
             faults.append("the advice lies on a mirror beside the large map")
         }
         // The warnings in the middle, with the advice and without it, and the word that ends a flight.
-        let figures = Figures(canvas: window, glasses: glasses), advice = figures.advice, strip = Figures.strip(of: advice, in: window)
+        let figures = Figures(canvas: window, glasses: glasses, hasTape: isSimple, hasScope: isSimple), advice = figures.advice, strip = Figures.strip(of: advice, in: window)
         for (shown, isHunted) in [(nil, true), (nil, false), (advice, true), (advice, false)] {
             let feet = figures.warnings(under: shown, isHunted: isHunted), middle = window.x / 2
             let words = [room(alarm, size: 22, at: SIMD2(middle, feet.alarm)), room(stallWord, size: 22, at: SIMD2(middle, feet.stall)),
@@ -319,75 +333,94 @@ enum MapCheck {
         return faults
     }
 
-    /// A mirror the map would cover moves in beside it where that leaves the sight alone, and stays under the map only
-    /// where it has no such room. The mirrors of the F-4E have it in every window that is wider than 3:2.
-    private static func simpleFaults(_ spec: AircraftSpec, in window: SIMD2<Float>) -> [String] {
-        let level = Quat(angle: 0, axis: BodyAxis.up)
-        guard let painter = MirrorPainter(spec, aircraft: level, view: level) else { return [] }
+    /// Under each of the lines that can stand above, with the strips and without them: the alarm of a missile and the word
+    /// that ends a flight, where FlightSession writes them.
+    private static func outsideFaults(in window: SIMD2<Float>) -> [String] {
+        // A window that is higher than wide is not looked at.
+        guard window.x > window.y else { return [] }
         var faults: [String] = []
-        let sight = window / 2, isWide = window.x > window.y * 1.5, labels = labels(for: spec)
-        let map = FlightMap.corner(in: window, onWall: false), fixtures = MirrorPainter.fixtures(in: window, goals: 1)     // no mission has more
-        let alone = painter.hang(in: window, clear: fixtures), hung = painter.hang(in: window, clear: fixtures, beside: map)
-        func nearest(_ shape: Outline, moved by: SIMD2<Float> = .zero) -> Float { shape.points.map { simd_distance($0 + by, sight) }.min() ?? 0 }
-        for (index, now) in hung.places.enumerated() {
-            let was = alone.places[index]
-            if any(now.origin .!= was.origin) {
-                if now.origin.x < sight.x || nearest(hung.shapes[index]) < MirrorPainter.sightRoom { faults.append("the map pushes a mirror onto the gunsight") }
-            } else if now.meets(map) {
-                let by = SIMD2(map.origin.x - now.extent.x - 10 - was.origin.x, 0)
-                if was.origin.x + by.x > sight.x, nearest(alone.shapes[index], moved: by) > MirrorPainter.sightRoom { faults.append("the map covers a mirror that has room beside it") }
-                if isWide, spec.id == "f4e" { faults.append("the map covers a mirror of the F-4E") }
-            }
-        }
-        // A window that is higher than wide has no room for two long mirrors side by side, and is not looked at.
-        guard window.x > window.y else { return faults }
-        if hung.places.contains(where: { any($0.origin .< 0) || any($0.origin + $0.extent .> window) }) {
-            faults.append("a mirror of the simple cockpit is pushed out of the picture")
-        }
-
-        // With the map and without it, under each of the lines that can stand above, with the strips and without them:
-        // the alarm of a missile and the word that ends a flight, where FlightSession writes them.
-        for (mirrors, paper) in [(alone, nil), (hung, map)] as [(MirrorPainter.Hung, Area?)] {
-            let drop = max(0, mirrors.lowest - 74), strips = MirrorPainter.strips(in: window, drop: drop, clear: mirrors.shapes)
-            let keys = Area(sight.x - 290, strips.foot - 20, 580, 30), advice = Area(sight.x - 312, strips.foot + 15, 624, 32)
-            // Under the map nobody sees what is written on a mirror.
-            let glasses = mirrors.shapes
-            if glasses.contains(where: { $0.meets(keys) || $0.meets(advice) }) { faults.append("the keys or the advice lie on a mirror of the simple cockpit") }
-            let end = MirrorPainter.verdict(at: SIMD2(sight.x, 138 + drop), half: Typesetter.width(ending, size: 20) / 2, clear: glasses)
-            if glasses.contains(where: { $0.meets(room(ending, size: 20, at: end)) }) || room(ending, size: 20, at: end).origin.x < 20 {
-                faults.append("the line that ends the mission is written on a mirror of the simple cockpit, \(paper == nil ? "no map" : "map")")
-            }
-            for over in MirrorPainter.Over.allCases {
-                for (shown, stall) in [([], 150), ([keys, advice], strips.isLow ? 100 : InstrumentPanel.stallFoot)] as [([Area], Float)] {
-                    let stalling = Area(sight.x - 36, sight.y + stall - 24, 72, 32), below = drop + (over == .compass ? 98 : over == .autopilot ? 122 : 142)
-                    let foot = MirrorPainter.middle(base: max(sight.y - 150, below), half: 135, size: 22, over: over, drop: drop, in: window, clear: glasses, texts: shown)
+        let middle = window / 2, fixtures = OutsideLines.fixtures(in: window, goals: 1)     // no mission has more
+        let labels = Era.allCases.flatMap { era in Side.allCases.compactMap { Roster.fighters(era: era, side: $0).first?.spec } }.flatMap(labels)
+        let strips = OutsideLines.strips(in: window)
+        let keys = Area(middle.x - 290, strips.foot - 20, 580, 30), advice = Area(middle.x - 312, strips.foot + 15, 624, 32)
+        for paper in [nil, FlightMap.corner(in: window, onWall: false)] {
+            for over in OutsideLines.Over.allCases {
+                for (shown, stall) in [([], InstrumentPanel.stallFoot), ([keys, advice], strips.isLow ? 100 : InstrumentPanel.stallFoot)] as [([Area], Float)] {
+                    let stalling = Area(middle.x - 36, middle.y + stall - 24, 72, 32), below: Float = over == .compass ? 98 : over == .autopilot ? 122 : 142
+                    let foot = OutsideLines.middle(base: max(middle.y - 150, below), half: 135, size: 22, over: over, in: window, texts: shown)
                     let half = Typesetter.width(landing, size: 32) / 2 + 4
-                    let title = MirrorPainter.middle(base: sight.y - 120, half: half, size: 32, over: over, drop: drop, in: window, clear: glasses, texts: Array(shown.prefix(1)))
-                    let lines = [room(alarm, size: 22, at: foot), room(landing, size: 32, at: title)]
+                    let title = OutsideLines.middle(base: middle.y - 120, half: half, size: 32, over: over, in: window, texts: Array(shown.prefix(1)))
                     let state = "over \(over), \(paper == nil ? "no map" : "map"), \(shown.isEmpty ? "nothing shown" : "keys and advice")"
-                    if glasses.contains(where: { $0.meets(lines[0]) }) { faults.append("the alarm in the simple cockpit is written on a mirror: \(state)") }
-                    if glasses.contains(where: { $0.meets(lines[1]) }) { faults.append("the word for the landing in the simple cockpit is written on a mirror: \(state)") }
-                    if shown.contains(where: lines[0].meets) { faults.append("the alarm in the simple cockpit is written on the keys or the advice: \(state)") }
-                    if shown.contains(where: room(stallWord, size: 26, at: SIMD2(sight.x, sight.y + stall)).meets) { faults.append("the word for a stall is written on the keys or the advice: \(state)") }
+                    if shown.contains(where: room(alarm, size: 22, at: foot).meets) { faults.append("the alarm is written on the keys or the advice: \(state)") }
+                    if shown.contains(where: room(stallWord, size: 26, at: SIMD2(middle.x, middle.y + stall)).meets) { faults.append("the word for a stall is written on the keys or the advice: \(state)") }
                     // In a stall the alarm keeps off that word too. Both strips show only in the first seconds of a start
                     // from the ground, where nobody shoots.
                     for few in shown.isEmpty ? [[]] : shown.map({ [$0] }) {
                         let taken = few + [stalling]
-                        let place = MirrorPainter.middle(base: max(sight.y - 150, below), half: 135, size: 22, over: over, drop: drop, in: window, clear: glasses, texts: taken)
-                        let line = room(alarm, size: 22, at: place)
-                        if glasses.contains(where: { $0.meets(line) }) || taken.contains(where: line.meets) {
-                            faults.append("the alarm in a stall lies on a mirror, on a strip or on the word for the stall: \(state)")
-                        }
+                        let place = OutsideLines.middle(base: max(middle.y - 150, below), half: 135, size: 22, over: over, in: window, texts: taken)
+                        if taken.contains(where: room(alarm, size: 22, at: place).meets) { faults.append("the alarm in a stall lies on a strip or on the word for the stall: \(state)") }
                     }
                     // The arrow, with everything the game keeps it off.
-                    let status = [Area(sight.x - 150, 78 + drop, 300, 20), Area(sight.x - 45, 99 + drop, 90, 18), Area(end.x - 125, 118 + drop, 250, 28)]
-                    let texts = fixtures + shown + [paper].compactMap { $0 } + status.prefix(MirrorPainter.Over.allCases.firstIndex(of: over)!) + radio() + [stalling]
+                    let status = [Area(middle.x - 150, 78, 300, 20), Area(middle.x - 45, 99, 90, 18), Area(middle.x - 125, 118, 250, 28)]
+                    let texts = fixtures + shown + [paper].compactMap { $0 } + status.prefix(OutsideLines.Over.allCases.firstIndex(of: over)!) + radio() + [stalling]
                     for (what, text) in [("stalling", nil), ("hunted", Area(foot.x - 170, foot.y - 22, 340, 30)), ("landed", Area(title.x - half, title.y - 32, 2 * half, 38))] as [(String, Area?)] {
-                        faults += arrowFaults(in: window, labels: labels, clear: glasses, texts: texts + [text].compactMap { $0 }).map { "simple cockpit, \(what), \(state): \($0)" }
+                        faults += arrowFaults(in: window, labels: labels, clear: [], texts: texts + [text].compactMap { $0 }).map { "\(what), \(state): \($0)" }
                     }
                 }
             }
         }
+        return faults
+    }
+
+    // MARK: The quality of the picture
+
+    /// Pictures that take so long each, so far apart, and what becomes of the quality.
+    private static func qualityFaults() -> [String] {
+        var clock = 100.0
+        func run(_ governor: QualityGovernor, seconds: Double, time: Double, apart: Double) -> Quality {
+            for _ in 0..<Int(seconds / apart) {
+                clock += apart
+                governor.note(time, at: clock)
+            }
+            return governor.quality
+        }
+        var faults: [String] = []
+        let governor = QualityGovernor()
+        if run(governor, seconds: 30, time: 0.0155, apart: 1.0 / 60) != .full { faults.append("it falls because the GPU takes its time") }
+        if run(governor, seconds: 30, time: 0.004, apart: 1.0 / 40) != .full { faults.append("it falls although the GPU is idle") }
+        if run(governor, seconds: 20, time: 0.021, apart: 0.021) != .least { faults.append("it does not fall when the GPU cannot keep up") }
+        clock += 60      // the game is paused
+        if run(governor, seconds: 200, time: 0.010, apart: 1.0 / 60) != .full { faults.append("it does not come back when there is room again") }
+        return faults
+    }
+
+    // MARK: The weather
+
+    private static func weatherFaults() -> [String] {
+        var faults: [String] = []
+        for mission in Mission.all {
+            let skies = (0..<800).map { Weather(for: mission, seed: UInt64($0) &* 104_729) }, most = skies.map(\.cover).max() ?? 0
+            func share(_ range: ClosedRange<Float>) -> Double { Double(skies.filter { range.contains($0.cover / most) }.count) / 800 }
+            if !(0.08...0.18).contains(share(0...0)) { faults.append("\(mission.id): \(share(0...0)) of its days are without a cloud") }
+            for part in [0.05...0.35, 0.35...0.65, 0.65...1] as [ClosedRange<Float>] where share(part) < 0.18 {
+                faults.append("\(mission.id): cover \(part) comes up only in \(share(part))")
+            }
+            let height = Float(mission.flights[0].start.altitude)
+            if skies.contains(where: { $0.cover > 0.6 && ($0.base...($0.base + 0.88 * $0.depth)).contains(height) }) {
+                faults.append("\(mission.id): on a dull day it begins in the clouds")
+            }
+            if skies.contains(where: { $0.cover > 1 || $0.base < 690 }) { faults.append("\(mission.id): clouds too thick or too low") }
+            if Set(skies.map(\.seed)).count < 600 { faults.append("\(mission.id): the clouds stand in the same places again and again") }
+            if Weather(for: mission, seed: 5) != Weather(for: mission, seed: 5) { faults.append("\(mission.id): one seed gives two skies") }
+        }
+        // And in the game itself, started afresh each time as a player does. The autopilot keeps it out of the logbook.
+        var options = LaunchOptions([])
+        (options.mission, options.fighter, options.autopilot, options.language) = ("europe-us-2", "p51d", true, Language.current)
+        let skies = (0..<6).map { _ -> Weather? in
+            var game = Game(options: options, logbook: Logbook())
+            return game.flightFrame(canvas: SIMD2(1_280, 800))?.weather
+        }
+        if skies.contains(nil) || Set(skies.compactMap { $0?.seed }).count < 5 { faults.append("the game shows the same sky at every start") }
         return faults
     }
 

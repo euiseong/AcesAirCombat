@@ -87,7 +87,7 @@ extension Shaders {
         half height = dot(way, half3(scene.up.xyz));
         half low = 1.0h + min(height, 0.0h), high = 1.0h - max(height, 0.0h);
         half3 ground = half3(0.115h, 0.135h, 0.105h) + 0.10h * low * low * low * low * low;
-        half3 sky = mix(half3(0.055h, 0.17h, 0.45h), half3(0.55h, 0.70h, 0.84h), high * high * high);
+        half3 sky = mix(half3(0.038h, 0.145h, 0.45h), half3(0.50h, 0.68h, 0.86h), high * high * high);
         half glare = saturate(dot(way, half3(scene.sun.xyz)));
         glare *= glare; glare *= glare; glare *= glare;
         sky += half3(0.40h, 0.38h, 0.33h) * glare * glare * glare;
@@ -132,6 +132,12 @@ extension Shaders {
         half3 from = normalize(sky.xyz + n * 0.01h);
         half3 skylight = mix(half3(0.10h, 0.105h, 0.09h), half3(0.30h, 0.39h, 0.52h), 0.5h + 0.5h * dot(from, half3(scene.up.xyz)));
         return skylight * open * 1.45h + half3(0.200h, 0.188h, 0.160h) * (half(0.50 + 0.80 * scene.up.w) * (0.40h + 0.60h * open));
+    }
+
+    // Direct sun where the cockpit is, under whatever clouds there are.
+    static half3 sunHere(constant CockpitScene &scene, constant ViewConstants &back, texture2d<float> cloudShade) {
+        float height = dot(scene.sun.xyz, scene.up.xyz);
+        return half3(float3(1.22, 1.15, 1.02) * sunTint(height) * underClouds(cloudShade, float3(0.0), 0.0, back));
     }
 
     static float2 spread(float3 rest, half3 n) {
@@ -181,7 +187,8 @@ extension Shaders {
                                    texturecube<half> surround [[texture(2)]],
                                    texture2d<half> grain [[texture(3)]],
                                    texture2d<half> relief [[texture(4)]],
-                                   texture2d<float> rear [[texture(5)]]) {
+                                   texture2d<float> rear [[texture(5)]],
+                                   texture2d<float> cloudShade [[texture(10)]]) {
         constexpr sampler print(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(8));
         constexpr sampler tiled(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(2));
         uint kind = in.tags >> 16;
@@ -277,7 +284,7 @@ extension Shaders {
         if (dot(n, toEye) < 0.0h && kind != kindScope) { n = -n; }
         half facing = saturate(dot(n, toEye)), open = in.sky.w * light;
         half lit = sunlit(in.p, n, scene, shadow) * light;
-        half3 sunlight = half3(1.02h, 0.97h, 0.88h);
+        half3 sunlight = sunHere(scene, back, cloudShade);
         half3 soft = ambient(in.sky, n, open, scene) * light;
         half3 color = base * (sunlight * lit + soft) * (1.0h - 0.70h * metal);
 
@@ -304,23 +311,25 @@ extension Shaders {
             half isInk = in.wear > 0.0h ? 0.0h : mark > 0.5h ? smoothstep(0.03h, 0.45h, bright) : kind == 0 ? smoothstep(0.25h, 0.5h, bright) : 0.0h;
             color += half3(scene.glow.rgb) * hue * (isInk * 0.75h * light);
         }
-        return half4(saturate(color + shine), 1.0h);
+        return half4(min(color + shine, 30.0h), 1.0h);
     }
 
     // Words painted on a surface: lit like it, but only where there is paint.
     fragment half4 cockpitWordFragment(CockpitVaryings in [[stage_in]],
                                        constant CockpitScene &scene [[buffer(0)]],
+                                       constant ViewConstants &back [[buffer(2)]],
                                        texture2d<half> atlas [[texture(0)]],
-                                       depth2d<float> shadow [[texture(1)]]) {
+                                       depth2d<float> shadow [[texture(1)]],
+                                       texture2d<float> cloudShade [[texture(10)]]) {
         constexpr sampler print(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(8));
         half cover = atlas.sample(print, in.uv).a;
         half3 n = normalize(in.n), base = in.color.rgb;
-        half3 color = base * (half3(1.02h, 0.97h, 0.88h) * sunlit(in.p, n, scene, shadow) + ambient(in.sky, n, in.sky.w, scene)) * half(scene.sun.w);
+        half3 color = base * (sunHere(scene, back, cloudShade) * sunlit(in.p, n, scene, shadow) + ambient(in.sky, n, in.sky.w, scene)) * half(scene.sun.w);
         if (scene.flood.w > 0.5) {
             color += base * lamplight(in.p, n, scene);
             color += half3(scene.glow.rgb) * (smoothstep(0.1h, 0.5h, dot(base, half3(0.35h, 0.45h, 0.20h))) * 0.30h);
         }
-        return half4(saturate(color) * cover, cover);
+        return half4(color * cover, cover);
     }
 
     // MARK: Glass
@@ -357,7 +366,7 @@ extension Shaders {
         half3 tint = in.color.rgb;
         half loss = 1.0h - min(tint.r, min(tint.g, tint.b));
         color += (tint - (1.0h - loss)) * 0.45h;
-        return half4(saturate(color) * half(scene.sun.w), saturate(share + loss));
+        return half4(max(color, 0.0h) * half(scene.sun.w), saturate(share + loss));
     }
 
     // MARK: Gunsight
@@ -367,6 +376,7 @@ extension Shaders {
         float4 right;              // w: half width
         float4 up;                 // w: half height
         float4 color;              // w: how far the light spreads round a line, mil
+        float4 layer;              // x: 1 for the dark round the marks, 0 for their light
     };
 
     struct SightMark {
@@ -388,7 +398,7 @@ extension Shaders {
                                      constant SightMark *marks [[buffer(2)]],
                                      constant Reflector &reflector [[buffer(3)]]) {
         SightMark mark = marks[which];
-        float reach = mark.look.y + 3.0 * reflector.color.w;
+        float reach = mark.look.y + 3.2 * reflector.color.w;
         float2 low = min(mark.a, mark.b) - reach, high = max(mark.a, mark.b) + reach;
         if (mark.look.x > 0.5) { low = mark.a - mark.b - reach; high = mark.a + mark.b + reach; }
         float2 corner = float2(id == 1 || id == 2 || id == 4 ? 1.0 : 0.0, id == 2 || id == 4 || id == 5 ? 1.0 : 0.0);
@@ -438,9 +448,11 @@ extension Shaders {
         float halo = exp(-max(away, 0.0) / reflector.color.w) * 0.22;
         float edge = reflector.origin.w > 0.5 ? length(in.glass) : max(abs(in.glass.x), abs(in.glass.y));
         float seen = 1.0 - smoothstep(0.96, 1.0, edge);
+        // Against white cloud the light alone would not show, so it is a little darker close round the marks.
+        if (reflector.layer.x > 0.5) { return float4(0.0, 0.0, 0.0, 0.62 * seen * (1.0 - smoothstep(0.8, 3.4, away)) * scene.sun.w); }
         // Turned down at night so that it does not blind.
         float level = (core + halo) * seen * mix(0.45, 1.0, scene.sun.w);
-        return float4(saturate(reflector.color.rgb * level + core * seen * 0.12), core * seen * 0.85);
+        return float4(saturate(reflector.color.rgb * level + core * seen * 0.05), core * seen);
     }
 
     // MARK: Shadow, and light baked once

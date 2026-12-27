@@ -1,6 +1,6 @@
 import Foundation
 
-/// How to build a one-time sound out of five simple layers.
+/// How to build a one-time sound out of a few simple layers.
 struct CueRecipe {
     var seconds: Float = 0.5                 // everything is over by then
 
@@ -38,6 +38,24 @@ struct CueRecipe {
     var blipSwitch: Float = 0.05
     var blipDecay: Float = 0.05
 
+    // The shock wave: pressure that leaps up, falls below nothing and comes back.
+    var crack: Float = 0
+    var crackTime: Float = 0.004
+
+    // Pieces that clatter and snap after a blast.
+    var debris: Float = 0
+    var debrisStart: Float = 0.1
+    var debrisDecay: Float = 0.5
+
+    /// How much the rumble boils up and dies down.
+    var boil: Float = 0
+    /// Tanks and ammunition that go up a moment after the rest, 0...2.
+    var echoes: Int32 = 0
+    /// Above 1 the sound is pressed against its limit, which makes it fuller, not louder.
+    var drive: Float = 1
+    /// 0 comes from one point ... 1 from all round.
+    var width: Float = 0
+
     var reverb: Float = 0
 
     init() {}
@@ -49,24 +67,34 @@ struct CueRecipe {
             seconds = 0.6
             noise = 0.43 * size; noiseDecay = 0.022 * size
             cutoffStart = 5_000 / size; cutoffEnd = 700; cutoffTime = 0.02
-            thump = 0.47 * size; thumpStart = 170 / size; thumpEnd = 60 / size; thumpTime = 0.03; thumpDecay = 0.07 * size
+            crack = 0.16 * size; crackTime = 0.0025
+            debris = 0.14 * size; debrisStart = 0.02; debrisDecay = 0.12
+            thump = 0.42 * size; thumpStart = 170 / size; thumpEnd = 60 / size; thumpTime = 0.03; thumpDecay = 0.07 * size
             ring = 0.15; ringHertz = 760 / size; ringDecay = 0.10
             reverb = 0.05
         case .explosion(let size):
             let s = clamp(size, 0.05, 2)
-            seconds = 1.2 + 2.4 * s
-            noise = 0.51 * powf(s, 0.35); noiseAttack = 0.0015; noiseDecay = 0.12 + 0.22 * s
-            cutoffStart = 5_500; cutoffEnd = 240; cutoffTime = 0.10 + 0.10 * s
-            rumble = 0.82 * s.squareRoot(); rumbleAttack = 0.03; rumbleDecay = 0.35 + 0.75 * s; rumbleCutoff = 130
-            thump = 0.47 * s.squareRoot(); thumpStart = 95; thumpEnd = 32; thumpTime = 0.12; thumpDecay = 0.22 + 0.2 * s
+            seconds = 1.8 + 2.9 * s
+            crack = 0.55 * powf(s, 0.3); crackTime = 0.004 + 0.002 * s
+            noise = 1.05 * powf(s, 0.35); noiseAttack = 0.0015; noiseDecay = 0.18 + 0.36 * s
+            cutoffStart = 4_600; cutoffEnd = 430; cutoffTime = 0.12 + 0.20 * s
+            rumble = 0.80 * s.squareRoot(); rumbleAttack = 0.03; rumbleDecay = 0.45 + 0.90 * s; rumbleCutoff = 230; boil = 0.6
+            // No deeper than small loudspeakers can follow for long.
+            thump = 0.62 * s.squareRoot(); thumpStart = 150; thumpEnd = 54; thumpTime = 0.12; thumpDecay = 0.16 + 0.12 * s
+            debris = 0.30 * s.squareRoot(); debrisStart = 0.12; debrisDecay = 0.3 + 0.4 * s
+            echoes = s > 1.1 ? 1 : s > 0.7 ? 2 : 0
+            drive = 1.9; width = 0.7
             reverb = 0.25
         case .flakBurst:
             // A short, hard crump, without the rolling of a burning aircraft.
             seconds = 1.3
-            noise = 0.50; noiseAttack = 0.001; noiseDecay = 0.07
-            cutoffStart = 4_200; cutoffEnd = 300; cutoffTime = 0.06
-            rumble = 0.45; rumbleAttack = 0.02; rumbleDecay = 0.28; rumbleCutoff = 170
-            thump = 0.45; thumpStart = 130; thumpEnd = 48; thumpTime = 0.07; thumpDecay = 0.13
+            crack = 0.55; crackTime = 0.004
+            drive = 1.6; width = 0.5; boil = 0.3
+            debris = 0.12; debrisStart = 0.03; debrisDecay = 0.15
+            noise = 0.85; noiseAttack = 0.001; noiseDecay = 0.13
+            cutoffStart = 4_600; cutoffEnd = 420; cutoffTime = 0.08
+            rumble = 0.50; rumbleAttack = 0.02; rumbleDecay = 0.36; rumbleCutoff = 240
+            thump = 0.50; thumpStart = 160; thumpEnd = 66; thumpTime = 0.07; thumpDecay = 0.14
             reverb = 0.2
         case .missileLaunch:
             seconds = 2.8
@@ -140,11 +168,20 @@ struct CueVoice {
     private var noiseLevel: Float = 1
     private var rumbleLevel: Float = 1
     private var thumpPhase: Float = 0
+    private var thumpLevel: Float = 1
+    private var thumpHeld: Float = 0          // the same without jumps
+    private var burst: Float = 0              // s since the latest blast, of which there may be several
+    private var echoAges: (Int32, Int32) = (.max, .max)
+    private var boiling: Float = 0
+    private var debrisLevel: Float = 1
     private var blipPhase: Float = 0
     private var blipLevel: Float = 1
     private var blast = StateFilter()
     private var roll = StateFilter()
     private var air = StateFilter()
+    // The same for the other ear.
+    private var blastR = StateFilter(), rollR = StateFilter(), airR = StateFilter()
+    private var snapL = StateFilter(), snapR = StateFilter()
     private var ringA = Resonator(), ringB = Resonator(), ringC = Resonator()
     private(set) var lastL: Float = 0
     private(set) var lastR: Float = 0
@@ -174,7 +211,13 @@ struct CueVoice {
         // No two hits or blasts are the same; menus always are.
         pitch = isInterface ? 1 : 0.9 + 0.2 * noise.unit()
         air.tune(cutoff: Distance.cutoff(distance), resonance: 0.7, sampleRate: sampleRate)
+        airR = air
         roll.tune(cutoff: recipe.rumbleCutoff * pitch, resonance: 0.8, sampleRate: sampleRate)
+        rollR = roll
+        snapL.tune(cutoff: 2_300 * pitch, resonance: 2.2, sampleRate: sampleRate)
+        snapR.tune(cutoff: 3_100 * pitch, resonance: 2.2, sampleRate: sampleRate)
+        if recipe.echoes > 0 { echoAges.0 = Int32((0.13 + 0.15 * noise.unit()) * sampleRate) }
+        if recipe.echoes > 1 { echoAges.1 = Int32((0.38 + 0.30 * noise.unit()) * sampleRate) }
         ringA.tune(hertz: recipe.ringHertz * pitch, decay: recipe.ringDecay, sampleRate: sampleRate)
         ringB.tune(hertz: recipe.ringHertz * pitch * 1.83, decay: recipe.ringDecay * 0.7, sampleRate: sampleRate)
         ringC.tune(hertz: recipe.ringHertz * pitch * 2.71, decay: recipe.ringDecay * 0.45, sampleRate: sampleRate)
@@ -188,10 +231,11 @@ struct CueVoice {
             first = Int(delay)
             delay = 0
         }
-        let time = Float(age) / sampleRate
-        let slide = expf(-time / recipe.cutoffTime)
+        let slide = expf(-burst / recipe.cutoffTime)
         let cutoff = (recipe.cutoffEnd + (recipe.cutoffStart - recipe.cutoffEnd) * slide) * pitch
         blast.tune(cutoff: cutoff, resonance: recipe.bandPass ? 0.9 : 0.75, sampleRate: sampleRate)
+        let isWide = recipe.width > 0
+        if isWide { blastR.tune(cutoff: cutoff * 1.04, resonance: recipe.bandPass ? 0.9 : 0.75, sampleRate: sampleRate) }
 
         let noiseFall = expf(-1 / (recipe.noiseDecay * sampleRate))
         let rumbleFall = expf(-1 / (recipe.rumbleDecay * sampleRate))
@@ -202,7 +246,24 @@ struct CueVoice {
         let rumbleRise = 1 / (recipe.rumbleAttack * sampleRate)
         let blipRise = 1 / (0.0015 * sampleRate)
         let soften = 1 / (0.0008 * sampleRate)
-        let hiss = noise.block(), deep = noise.block()
+        let thumpFall = expf(-1 / (recipe.thumpDecay * sampleRate))
+        let hiss = noise.block(), deep = noise.block(), hissR = noise.block(), deepR = noise.block()
+        // Slow noise of strength one: about nine changes a second.
+        let boilPace = 9 * Float(blockFrames) / sampleRate
+        boiling = boiling * (1 - boilPace) + (noise.unit() - 0.5) * (6 * boilPace).squareRoot()
+        let swell = max(0.1, 1 + recipe.boil * boiling)
+        // At most one piece snaps in each block, some ninety a second in all.
+        var snapAt = -1, snapStrength: Float = 0
+        if recipe.debris > 0, Float(age) > recipe.debrisStart * sampleRate {
+            debrisLevel *= expf(-Float(blockFrames) / (recipe.debrisDecay * sampleRate))
+            if noise.unit() < 90 * Float(blockFrames) / sampleRate {
+                let size = noise.unit()
+                snapStrength = recipe.debris * debrisLevel * (0.4 + 3 * size * size * size)
+                snapAt = Int(noise.unit() * Float(blockFrames - 1))
+            }
+        }
+        let snapsPort = snapAt % 2 == 0
+        let limit = 1 / recipe.drive.squareRoot()
 
         for i in first..<blockFrames {
             guard age < length else {
@@ -210,22 +271,40 @@ struct CueVoice {
                 break
             }
             let n = Float(age)
-            let t = n / sampleRate
+            if age == echoAges.0 || age == echoAges.1 {
+                noiseLevel += 0.55
+                thumpLevel += 0.60
+                burst = 0.3 * recipe.cutoffTime
+            }
             var x: Float = 0
+            var y: Float = 0            // what reaches the right ear alone, where the sound is wide
             if recipe.noise > 0 {
                 let filtered = recipe.bandPass ? blast.bandPass(hiss[i]) : blast.lowPass(hiss[i])
-                x += filtered * recipe.noise * noiseLevel * min(1, n * noiseRise)
+                let level = recipe.noise * noiseLevel * min(1, n * noiseRise)
+                x += filtered * level
+                if isWide { y += (recipe.bandPass ? blastR.bandPass(hissR[i]) : blastR.lowPass(hissR[i])) * level }
                 noiseLevel *= noiseFall
             }
             if recipe.rumble > 0 {
-                x += roll.lowPass(deep[i]) * 3 * recipe.rumble * rumbleLevel * min(1, n * rumbleRise)
+                let level = 3 * recipe.rumble * rumbleLevel * min(1, n * rumbleRise) * swell
+                x += roll.lowPass(deep[i]) * level
+                if isWide { y += rollR.lowPass(deepR[i]) * level }
                 rumbleLevel *= rumbleFall
             }
+            // So far each ear has its own noise. The rest is the same for both.
+            let own = isWide ? 0.5 * (x - y) * recipe.width : 0
+            if isWide { x = 0.62 * (x + y) }
+            if recipe.crack > 0 {
+                let place = n / (recipe.crackTime * sampleRate)
+                if place < 2.5 { x += recipe.crack * min(1, place * 12) * (1 - place) * expf(-1.6 * place) }
+            }
             if recipe.thump > 0 {
-                let fall = expf(-t / recipe.thumpTime)
+                let fall = expf(-burst / recipe.thumpTime)
                 thumpPhase += (recipe.thumpEnd + (recipe.thumpStart - recipe.thumpEnd) * fall) * pitch / sampleRate
                 if thumpPhase >= 1 { thumpPhase -= 1 }
-                x += sinTurn(thumpPhase) * recipe.thump * expf(-t / recipe.thumpDecay)
+                thumpHeld += (thumpLevel - thumpHeld) * 0.02
+                x += sinTurn(thumpPhase) * recipe.thump * thumpHeld
+                thumpLevel *= thumpFall
             }
             if recipe.ring > 0 {
                 let strike: Float = age == 0 ? recipe.ring : 0
@@ -241,10 +320,24 @@ struct CueVoice {
                 x += tone * recipe.blip * blipLevel * min(1, since * blipRise)
                 blipLevel *= blipFall
             }
+            var (portSide, starboardSide) = (x + own, x - own)
+            if recipe.debris > 0 {
+                let snap: Float = i == snapAt ? snapStrength * 6 : 0
+                portSide += snapL.bandPass(snapsPort ? snap : 0)
+                starboardSide += snapR.bandPass(snapsPort ? 0 : snap)
+            }
+            if recipe.drive > 1 {
+                portSide = softClip(portSide * recipe.drive) * limit
+                starboardSide = softClip(starboardSide * recipe.drive) * limit
+            }
             // Even a hit takes a moment to build up.
-            x = air.lowPass(x) * min(1, n * soften, Float(length - age) / fadeFrames)
-            lastL = x * gainL
-            lastR = x * gainR
+            let gate = min(1, n * soften, Float(length - age) / fadeFrames)
+            portSide = air.lowPass(portSide) * gate
+            starboardSide = isWide || recipe.debris > 0 ? airR.lowPass(starboardSide) * gate : portSide
+            x = 0.5 * (portSide + starboardSide)
+            lastL = portSide * gainL
+            lastR = starboardSide * gainR
+            burst += 1 / sampleRate
             busL[i] += lastL
             busR[i] += lastR
             send[i] += x * reverb

@@ -88,6 +88,8 @@ final class CockpitPass: ScenePass {
     private let shadowDepth: MTLDepthStencilState
     private let shadowMap: MTLTexture
     private let baker: CockpitBaker
+    /// Both of the aircraft being flown, so that going from one to the other never stops the picture.
+    private var models: [CockpitStyle: CockpitModel] = [:]
     private var model: CockpitModel?
     private var now: Moment?
     /// Set by the renderer.
@@ -112,7 +114,7 @@ final class CockpitPass: ScenePass {
             descriptor.fragmentFunction = library.makeFunction(name: fragment)
             descriptor.depthAttachmentPixelFormat = Renderer.depthFormat
             descriptor.rasterSampleCount = Renderer.sampleCount
-            descriptor.colorAttachments[0].pixelFormat = Renderer.colorFormat
+            descriptor.colorAttachments[0].pixelFormat = Renderer.lightFormat
             if blended {   // premultiplied alpha
                 descriptor.colorAttachments[0].isBlendingEnabled = true
                 descriptor.colorAttachments[0].sourceRGBBlendFactor = .one
@@ -149,21 +151,23 @@ final class CockpitPass: ScenePass {
     var corners: Int { model?.vertexCount ?? 0 }
 
     /// Builds a cockpit if it is not there yet. Takes about a tenth of a second.
-    func build(_ id: String?) {
-        guard let id, model?.id != id, let cockpit = Cockpits.build(id) else { return }
+    func build(_ id: String?, _ style: CockpitStyle) {
+        guard let id, models[style]?.id != id, let cockpit = Cockpits.build(id, style) else { return }
         let start = Date()
-        model = try? CockpitModel(id, cockpit, baker: baker)
+        models[style] = try? CockpitModel(id, cockpit, baker: baker)
         buildTime = -start.timeIntervalSinceNow
     }
 
     /// Moves the parts and draws the sun's map, before the main picture.
     func prepare(_ frame: SceneFrame, view: ViewConstants, in buffer: MTLCommandBuffer) {
         now = nil
-        build(frame.cockpit?.aircraft)
-        guard let cockpit = frame.cockpit, let model, model.id == cockpit.aircraft else { return }
+        guard let cockpit = frame.cockpit else { return }
+        build(cockpit.aircraft, cockpit.style)
+        model = models[cockpit.style]
+        guard let model, model.id == cockpit.aircraft else { return }
         let parts = model.movers.map { $0(cockpit.readings, model.atlas) }
         guard let placed = device.makeBuffer(bytes: parts, length: parts.count * MemoryLayout<CockpitPart>.stride, options: .storageModeShared) else { return }
-        let back = frame.rear.map { ViewConstants(camera: $0, aspect: rear.map { Double($0.width) / Double($0.height) } ?? 1, time: frame.time, sun: frame.sun) }
+        let back = frame.rear.map { ViewConstants(frame, from: $0, aspect: rear.map { Double($0.width) / Double($0.height) } ?? 1) }
         let marks = model.sight.map { $0.reticle(cockpit.readings) } ?? []
         var scene = CockpitScene(cockpit, model, frame: frame, view: view)
         now = Moment(scene: scene, parts: placed, back: back ?? view, marks: marks)
@@ -211,10 +215,13 @@ final class CockpitPass: ScenePass {
             let marks = Array(now.marks.prefix(Gunsight.mostMarks))
             encoder.setRenderPipelineState(reticle)
             encoder.setVertexBytes(marks, length: marks.count * MemoryLayout<SightMark>.stride, index: 2)
-            encoder.setVertexBytes(&reflector, length: MemoryLayout<Reflector>.stride, index: 3)
             encoder.setFragmentBytes(marks, length: marks.count * MemoryLayout<SightMark>.stride, index: 1)
-            encoder.setFragmentBytes(&reflector, length: MemoryLayout<Reflector>.stride, index: 2)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: marks.count)
+            for layer: Float in [1, 0] {
+                reflector.layer.x = layer
+                encoder.setVertexBytes(&reflector, length: MemoryLayout<Reflector>.stride, index: 3)
+                encoder.setFragmentBytes(&reflector, length: MemoryLayout<Reflector>.stride, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: marks.count)
+            }
         }
         encoder.popDebugGroup()
     }
