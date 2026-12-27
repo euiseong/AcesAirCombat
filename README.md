@@ -1,24 +1,31 @@
-# Ace's Air Combat
+# Ace's Air Combat: 맥용 전투 비행 시뮬레이션 게임 (Combat Flight Simulator for Mac)
 
-제2차 세계대전, 한국전쟁, 베트남전쟁의 하늘을 나는 macOS용 전투 비행 시뮬레이션 게임입니다.
-시대와 진영, 전투기를 고르고 역사 속 전역을 무대로 한 임무를 비행합니다.
+제2차 세계대전, 한국전쟁, 베트남전쟁의 하늘에서 공중전을 벌이는 무료 오픈소스 macOS용 전투 비행 시뮬레이션 게임입니다.
+P-51 머스탱과 Bf 109, F-86 세이버와 미그-15(MiG-15), F-4 팬텀과 미그-21(MiG-21)처럼 같은 하늘에서 맞섰던 전투기 20종 가운데 하나를 고르고,
+역사 속 전역을 무대로 한 임무를 비행합니다.
+
+**1991년의 고전 게임 Chuck Yeager's Air Combat(척 예거의 에어 컴뱃)에서 영감을 받았습니다.** 세 전쟁을 한 게임에서 오가며 도그파이트를 즐기던 재미를
+요즘 맥에서 되살리려고 만들었습니다. 리메이크나 이식판은 아니며 임무, 기체, 지형, 소리는 모두 새로 만든 것입니다.
+
 지형은 실제 측정 자료로 만들었습니다. 노르망디 해안, 라바울의 화산, 압록강, 하노이 북쪽의 땀다오 산줄기를 실제 모양 그대로 내려다보며 납니다.
 Swift와 Metal로 만들었고 외부 라이브러리를 쓰지 않습니다. 기체와 소리는 모두 코드로 만들어 냅니다.
 
-> **In English:** An original combat flight simulation for macOS, set in the Second World War, Korea and Vietnam.
-> Written in Swift and Metal without third-party packages. Playable in English and Korean.
-> The country below is the real one, made from published measurements.
-> See [In English](#in-english) below. Free for anyone to use under the [MIT License](LICENSE); the maps come with [terms of their own](Resources/Maps/SOURCES.md).
+> **In English:** A free, open-source combat flight simulator for Mac, with dogfights of World War II, the Korean War and the
+> Vietnam War. **Inspired by Chuck Yeager's Air Combat**, the classic flight sim of 1991; it is a new game, not a remake or a port.
+> Fly the P-51 Mustang against the Bf 109, the F-86 Sabre against the MiG-15, or the F-4 Phantom against the MiG-21, over real
+> terrain made from published measurements. Written in Swift and Metal for macOS 14 or later, developed on Apple silicon,
+> playable in English and Korean. See [In English](#in-english) below.
+> Free for anyone to use under the [MIT License](LICENSE); the maps come with [terms of their own](Resources/Maps/SOURCES.md).
 
-![F-4E 조종석과 작은 지도](docs/images/cockpit-f4e.jpg)
+![F-4E 팬텀 조종석과 작은 지도 (F-4E Phantom II cockpit in a combat flight simulator for Mac)](docs/images/cockpit-f4e.jpg)
 
 | 라바울: 화산과 심프슨 항 | 압록강과 신의주 | 땀다오 산줄기 |
 | --- | --- | --- |
-| ![라바울](docs/images/terrain-rabaul.jpg) | ![압록강과 신의주](docs/images/terrain-yalu.jpg) | ![땀다오 산줄기](docs/images/terrain-tamdao.jpg) |
+| ![라바울의 화산과 심프슨 항 위를 나는 F4U 콜세어 (F4U Corsair over Rabaul)](docs/images/terrain-rabaul.jpg) | ![압록강과 신의주 위를 나는 F-86 세이버 (F-86 Sabre over the Yalu River)](docs/images/terrain-yalu.jpg) | ![땀다오 산줄기 위를 나는 F-4 팬텀 (F-4 Phantom over North Vietnam)](docs/images/terrain-tamdao.jpg) |
 
 | P-51D 간이 조종석 | F4U-1D 착륙 접근 | MiG-21MF 이륙 |
 | --- | --- | --- |
-| ![P-51D 간이 조종석](docs/images/cockpit-p51d.jpg) | ![F4U-1D 착륙 접근](docs/images/landing-f4u.jpg) | ![MiG-21MF 이륙](docs/images/takeoff-mig21.jpg) |
+| ![P-51D 머스탱 간이 조종석 (P-51D Mustang cockpit)](docs/images/cockpit-p51d.jpg) | ![F4U-1D 콜세어 착륙 접근 (F4U-1D Corsair landing approach)](docs/images/landing-f4u.jpg) | ![MiG-21MF 이륙 (MiG-21MF taking off)](docs/images/takeoff-mig21.jpg) |
 
 ## 즐길 거리
 
@@ -39,10 +46,10 @@ Swift와 Metal로 만들었고 외부 라이브러리를 쓰지 않습니다. �
 
 | 전역 | 미국 | 상대 진영 |
 | --- | --- | --- |
-| 유럽 | P-51D, P-47D | Bf 109G-6, Fw 190D-9 |
-| 태평양 | F6F-5, F4U-1D | A6M5, Ki-84 |
-| 한국 | F-86F, F-80C, F9F-2 | MiG-15bis, La-11, Yak-9P |
-| 베트남 | F-4E, F-8E, F-105D | MiG-17F, MiG-19 (J-6), MiG-21MF |
+| 유럽 | P-51D 머스탱, P-47D 썬더볼트 | 메서슈미트 Bf 109G-6, 포케불프 Fw 190D-9 |
+| 태평양 | F6F-5 헬캣, F4U-1D 콜세어 | A6M5 제로, Ki-84 하야테 |
+| 한국 | F-86F 세이버, F-80C 슈팅스타, F9F-2 팬서 | MiG-15bis, La-11, Yak-9P |
+| 베트남 | F-4E 팬텀 II, F-8E 크루세이더, F-105D 썬더치프 | MiG-17F, MiG-19 (J-6), MiG-21MF |
 
 ## 설치
 
@@ -199,6 +206,30 @@ scripts/make-maps.sh
 임무의 시기와 장소, 등장 기체는 실제 역사를 바탕으로 했지만, 전투의 전개는 게임에 맞게 꾸민 것입니다.
 실존 조종사는 등장하지 않습니다. 비행 성능은 공개된 수치에 맞추려 했으나 실제 비행 훈련에 쓸 수 있는 자료는 아닙니다.
 기체 이름과 상표의 권리는 각 소유자에게 있으며, 이 프로젝트는 제조사나 군과 관련이 없습니다.
+Chuck Yeager's Air Combat은 Electronic Arts가 1991년에 낸 게임입니다. 이 프로젝트는 Electronic Arts나 척 예거 측과 관련이 없고,
+그 게임의 코드, 그림, 소리, 임무를 쓰지 않습니다.
+
+## 자주 묻는 질문
+
+### Chuck Yeager's Air Combat의 맥 버전인가요?
+
+아닙니다. 그 게임에서 영감을 받은 새 게임입니다. 제2차 세계대전, 한국전쟁, 베트남전쟁의 공중전을 한 게임에서 즐긴다는 점이 닮았습니다.
+
+### M1, M2 같은 애플 실리콘 맥에서 돌아가나요?
+
+애플 실리콘인 M2 맥에서 만들고 시험했습니다. macOS 14 이상이 필요합니다. 다른 맥에서는 아직 시험하지 못했습니다.
+
+### 무료인가요?
+
+예. 광고나 결제가 없는 무료 오픈소스 게임입니다. 소스는 [MIT 라이선스](#라이선스)로 누구나 쓸 수 있습니다.
+
+### 조이스틱이 있어야 하나요?
+
+키보드만으로 할 수 있고 마우스 조종도 있습니다. 조이스틱과 게임 컨트롤러는 아직 지원하지 않습니다.
+
+### 윈도우에서도 되나요?
+
+macOS 전용입니다. 화면을 애플의 Metal로 그리기 때문입니다.
 
 ## In English
 
@@ -208,6 +239,13 @@ for practicing take-offs and landings. Every aircraft has a cockpit of its own, 
 one row of large instruments that shows more of the sky. Speed, height, heading, guns and fuel are also written on the picture
 in both. The weather is drawn by lot for every sortie, from a sky without a cloud to a dull day. Clouds are only a picture:
 they do not hide you from the enemy. Where 60 frames per second cannot be held, the game draws them more simply by itself.
+
+| Theater | United States | Opponents |
+| --- | --- | --- |
+| Europe | P-51D Mustang, P-47D Thunderbolt | Messerschmitt Bf 109G-6, Focke-Wulf Fw 190D-9 |
+| Pacific | F6F-5 Hellcat, F4U-1D Corsair | A6M5 Zero, Ki-84 Hayate |
+| Korea | F-86F Sabre, F-80C Shooting Star, F9F-2 Panther | MiG-15bis, La-11, Yak-9P |
+| Vietnam | F-4E Phantom II, F-8E Crusader, F-105D Thunderchief | MiG-17F, MiG-19 (J-6), MiG-21MF |
 
 The game follows the language of macOS: Korean where that comes before English in the system's list, English otherwise.
 **Settings → 언어 · Language** changes it at any time.
@@ -254,6 +292,30 @@ missile on its way to you. Press `esc` to change it during a flight.
 
 Times, places and aircraft types follow history, but the course of each fight is made up for the game, and no real pilots
 appear. Aircraft names and trademarks belong to their owners. This project has no connection with any manufacturer or force.
+
+### Questions
+
+#### Is this Chuck Yeager's Air Combat for Mac?
+
+No. It is a new game inspired by it, and like that classic it brings the air combat of World War II, Korea and Vietnam together
+in one flight sim. Chuck Yeager's Air Combat was published by Electronic Arts in 1991. This project has no connection with
+Electronic Arts or with Chuck Yeager's estate, and uses none of the original's code, pictures, sounds or missions.
+
+#### Does it run on Apple silicon Macs such as the M1 and M2?
+
+It is developed and tested on an Apple M2 and needs macOS 14 or later. It has not been tried on other Macs yet.
+
+#### Is it free?
+
+Yes: free and open source under the MIT License, without advertisements or purchases.
+
+#### Do I need a joystick?
+
+No. The keyboard is enough, and there is mouse control. Joysticks and game controllers are not supported yet.
+
+#### Is there a Windows version?
+
+No, it is for macOS only, because it draws with Apple's Metal.
 
 ## 라이선스
 
